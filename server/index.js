@@ -51,6 +51,7 @@ const dynamicRoutes = require('./routes/dynamic-routes');
 const calWebhookRoutes = require('./routes/cal-webhook');
 const paytabsRoutes = require('./routes/paytabs');
 const telemetryRoutes = require('./routes/telemetry');
+const azRoutes = require('./routes/az');
 
 const app = express();
 app.set('trust proxy', 'loopback');
@@ -276,16 +277,44 @@ app.get('/api/health', (req, res) => {
   res.status(200).json({ ok: true });
 });
 
-app.get('/ready', (req, res) => {
-  const checks = {
-    port: Boolean(PORT),
-    verifyToken: Boolean(process.env.WHATSAPP_VERIFY_TOKEN),
-    metaAppSecret: Boolean(process.env.META_APP_SECRET),
-    frontendUrl: Boolean(process.env.FRONTEND_URL),
-    adminKey: Boolean(process.env.ADMIN_API_KEY),
+// Readiness is distinct from liveness: check the dependencies used by this API.
+app.get('/ready', async (_req, res) => {
+  const timeoutMs = 3000;
+  const bounded = async (fn) => {
+    let timer;
+    try {
+      return await Promise.race([
+        Promise.resolve().then(fn),
+        new Promise((_, reject) => {
+          timer = setTimeout(() => reject(new Error('Readiness timeout')), timeoutMs);
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
   };
-  const ready = checks.port;
-  res.status(ready ? 200 : 503).json({ ok: ready });
+  const [database, gateway] = await Promise.allSettled([
+    bounded(async () => {
+      const { query } = require('./db');
+      const result = await query('SELECT 1 AS ready');
+      return result?.rows?.[0]?.ready === 1;
+    }),
+    bounded(async () => {
+      const port = Number(process.env.MCP_PORT || 4005);
+      const response = await fetch(`http://127.0.0.1:${port}/health`, {
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      if (!response.ok) return false;
+      const health = await response.json();
+      return health?.service === 'alazab-mcp';
+    }),
+  ]);
+  const checks = {
+    database: database.status === 'fulfilled' && database.value === true,
+    mcp_gateway: gateway.status === 'fulfilled' && gateway.value === true,
+  };
+  const ready = Object.values(checks).every(Boolean);
+  res.status(ready ? 200 : 503).json({ ok: ready, checks });
 });
 
 // للـ Webhook (مهم: يكون قبل express.json) ───────────────────────
@@ -386,7 +415,6 @@ app.use('/api/mcp', adminLimiter, mcpRoutes);
 // ── Auth + API + Meta routes ──────────────────────────────────
 app.use('/auth/v1', authLimiter, authRoutes);
 app.use('/api/v1', apiRoutes);
-app.use('/api/v1/firebase', require('./routes/firebase'));
 app.use('/api/meta', metaRoutes);
 app.use('/api/tiktok', tiktokRoutes);
 app.use('/api/stripe', stripeRoutes);
@@ -394,6 +422,7 @@ app.use('/api/webhook-tool', webhookToolRoutes);
 app.use('/api/twilio', twilioRoutes);
 app.use('/api/vonage', webhookLimiter, vonageRoutes);
 app.use('/api/ionic', ionicRoutes);
+app.use('/api/az', azRoutes);
 
 app.use(dynamicRoutes.dynamicRouter);
 
@@ -416,7 +445,8 @@ app.use((req, res) => {
 });
 
 // ── Error handler ─────────────────────────────────────────────
-app.use((err, req, res, _next) => {
+app.use((err, req, res, next) => {
+  if (res.headersSent) return next(err);
   logger.error('[ERROR]', {
     message: err.message,
     stack: NODE_ENV === 'production' ? undefined : err.stack,

@@ -1,14 +1,15 @@
 const admin = require('firebase-admin');
+const { getApps, initializeApp, cert } = require('firebase-admin/app');
 const path = require('path');
 const fs = require('fs');
 
 const serviceAccountPath = path.join(__dirname, 'firebase-adminsdk.json');
 
-if (!admin.apps.length) {
+if (!getApps().length) {
   if (fs.existsSync(serviceAccountPath)) {
     const serviceAccount = require(serviceAccountPath);
-    admin.initializeApp({
-      credential: admin.credential.cert(serviceAccount),
+    initializeApp({
+      credential: cert(serviceAccount),
     });
     console.log('✅ Firebase Admin initialized successfully');
   } else {

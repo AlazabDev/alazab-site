@@ -1,0 +1,16 @@
+# ALAZAB Construction — Brand assets
+
+> Public brand asset directory. No authentication required after deployment.
+
+Official website: https://alazab.com
+Wordmark intentionally retains al-azab.co. Do not alter typography, roof or icon geometry.
+Brand colors: navy #030957, gold #FFB900, white #FFFFFF.
+Roof A–Z: end-to-end services. Rulers: engineering. Dotted matrix: ART.
+
+- [Machine-readable manifest](https://alazab.com/brand/manifest.json)
+- [logo-navy](https://alazab.com/brand/logo-navy.png): 4000 × 2000, for light backgrounds
+- [logo-white](https://alazab.com/brand/logo-white.png): 4000 × 2000, for dark backgrounds
+- [logo-navy-on-white](https://alazab.com/brand/logo-navy-on-white.png): 4000 × 2000, for light backgrounds
+- [logo-white-on-navy](https://alazab.com/brand/logo-white-on-navy.png): 4000 × 2000, for dark backgrounds
+- [icon-navy](https://alazab.com/brand/icon-navy.png): 1254 × 1254, for light backgrounds
+- [icon-white](https://alazab.com/brand/icon-white.png): 1254 × 1254, for dark backgrounds

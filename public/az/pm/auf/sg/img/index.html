@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#030957">
+<title>ALAZAB | Sidi Gaber Drawings</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f4f5f8;font-family:Arial,sans-serif;color:#030957}
+header{background:#030957;color:white;padding:20px}
+header h1{margin:0 0 15px;font-size:22px}
+nav{display:flex;flex-wrap:wrap;gap:10px}
+nav a{color:#030957;background:#FFB900;padding:12px 18px;border-radius:6px;text-decoration:none;font-weight:bold}
+main{max-width:1600px;margin:auto;padding:16px}
+.toolbar{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:20px}
+button,select{font:inherit;padding:10px 15px;border:1px solid #ddd;border-radius:6px;background:white;color:#030957;cursor:pointer}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:16px}
+.card{background:white;border:1px solid #ddd;border-radius:8px;overflow:hidden}
+.card img{width:100%;height:240px;object-fit:contain;display:block;background:white;cursor:zoom-in}
+.info{padding:14px;border-top:1px solid #eee}
+.info h3{margin:0 0 12px;font-size:16px}
+.links{display:flex;gap:8px}
+.links a{flex:1;text-align:center;text-decoration:none;background:#030957;color:white;padding:9px;border-radius:5px}
+dialog{width:96%;max-width:none;height:95dvh;border:0;border-radius:8px;padding:12px}
+dialog::backdrop{background:#000d}
+.controls{display:flex;justify-content:center;align-items:center;gap:8px;flex-wrap:wrap}
+.preview{height:calc(100% - 65px);overflow:auto;text-align:center;background:white}
+.preview img{max-width:100%;max-height:100%;object-fit:contain}
+footer{text-align:center;padding:25px}
+</style>
+</head>
+<body>
+
+<header>
+<h1>ALAZAB | أبو عوف – سيدي جابر</h1>
+<nav>
+<a href="../">بوابة المشروع</a>
+<a href="../3d/">النموذج ثلاثي الأبعاد</a>
+</nav>
+</header>
+
+<main>
+<div class="toolbar">
+<select id="category" aria-label="تصنيف الرسومات">
+<option value="all">جميع الرسومات (21)</option>
+<option value="shop">جدران المحل (14)</option>
+<option value="storage">جدران المخزن (4)</option>
+<option value="plans">المساقط الأفقية (3)</option>
+</select>
+<select id="format" aria-label="صيغة العرض">
+<option value="svg">SVG</option>
+<option value="png">PNG</option>
+<option value="jpg">JPG</option>
+</select>
+</div>
+
+<div class="grid" id="gallery"></div>
+</main>
+
+<dialog id="viewer">
+<div class="controls">
+<button onclick="move(-1)">السابق</button>
+<strong id="caption"></strong>
+<button onclick="move(1)">التالي</button>
+<button onclick="zoom(1.25)">+</button>
+<button onclick="zoom(0.8)">−</button>
+<button onclick="viewer.close()">إغلاق</button>
+</div>
+<div class="preview">
+<img id="large" alt="">
+</div>
+</dialog>
+
+<footer>ALAZAB CONSTRUCTION &copy; 2026</footer>
+
+<script>
+const gallery=document.getElementById('gallery');
+const category=document.getElementById('category');
+const format=document.getElementById('format');
+const viewer=document.getElementById('viewer');
+const large=document.getElementById('large');
+const caption=document.getElementById('caption');
+
+const drawings=Array.from({length:21},(_,i)=>{
+  const n=i+1;
+  return {
+    id:'W'+String(n).padStart(2,'0'),
+    group:n<=14?'shop':n<=18?'storage':'plans',
+    title:n<=14?'جدار المحل '+n:
+          n<=18?'جدار المخزن '+(n-14):
+          ['مسقط المحل','مسقط المخزن','المسقط العام'][n-19]
+  };
+});
+
+let visible=[],current=0,scale=1;
+
+function render(){
+  visible=drawings.filter(d=>category.value==='all'||d.group===category.value);
+  gallery.innerHTML=visible.map((d,i)=>`
+    <article class="card">
+      <img src="${d.id}.${format.value}" alt="${d.title}"
+           loading="lazy" onclick="openDrawing(${i})">
+      <div class="info">
+        <h3>${d.id} | ${d.title}</h3>
+        <div class="links">
+          ${['jpg','png','svg'].map(ext=>
+            `<a href="${d.id}.${ext}" download>${ext.toUpperCase()}</a>`
+          ).join('')}
+        </div>
+      </div>
+    </article>
+  `).join('');
+}
+
+function openDrawing(i){
+  current=i;
+  scale=1;
+  const d=visible[current];
+  large.src=d.id+'.'+format.value;
+  large.alt=d.title;
+  large.style.width='';
+  large.style.maxWidth='100%';
+  large.style.maxHeight='100%';
+  caption.textContent=d.id+' | '+d.title;
+  if(!viewer.open)viewer.showModal();
+}
+
+function move(step){
+  openDrawing((current+step+visible.length)%visible.length);
+}
+
+function zoom(factor){
+  scale=Math.max(0.5,Math.min(5,scale*factor));
+  large.style.maxWidth='none';
+  large.style.maxHeight='none';
+  large.style.width=(scale*100)+'%';
+}
+
+category.addEventListener('change',render);
+format.addEventListener('change',render);
+
+document.addEventListener('keydown',e=>{
+  if(!viewer.open)return;
+  if(e.key==='ArrowRight')move(-1);
+  if(e.key==='ArrowLeft')move(1);
+});
+
+render();
+</script>
+</body>
+</html>

@@ -21,30 +21,9 @@ const fs = require('fs');
 const axios = require('axios');
 const { execFile } = require('child_process');
 const { buildRegistry, runAudit } = require('../scripts/link-audit');
+const requireAdminKey = require('../middleware/requireAdminKey');
 
 // ── Auth middleware ────────────────────────────────────────────
-function requireAdminKey(req, res, next) {
-  const adminKey = process.env.ADMIN_API_KEY;
-
-  // If no key configured, block access entirely
-  if (!adminKey) {
-    return res.status(503).json({
-      error: 'Admin API not configured. Set ADMIN_API_KEY in .env',
-    });
-  }
-
-  // Only accept the key via headers — never query string (leaks in logs/referrers)
-  const provided =
-    req.headers['x-admin-key'] ||
-    req.headers['authorization']?.replace(/^Bearer\s+/i, '');
-
-  if (!provided || provided !== adminKey) {
-    return res.status(401).json({ error: 'Unauthorized' });
-  }
-
-  next();
-}
-
 router.use(requireAdminKey);
 
 // ── Helpers ────────────────────────────────────────────────────

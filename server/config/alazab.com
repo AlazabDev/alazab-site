@@ -107,6 +107,28 @@ server {
         proxy_send_timeout 3600s;
     }
 
+    # Decoupled /az team & AI-agent portal served directly from public/az (independent of Vite builds)
+    location = /az {
+        return 301 /az/;
+    }
+
+    location ^~ /az/ {
+        alias /var/www/core/alazab-site/public/az/;
+        index index.html;
+        autoindex on;
+        autoindex_exact_size off;
+        autoindex_localtime on;
+        charset utf-8;
+        add_header Access-Control-Allow-Origin "*" always;
+        add_header Access-Control-Allow-Methods "GET, HEAD, OPTIONS" always;
+        add_header Cache-Control "no-cache, must-revalidate" always;
+        add_header X-Content-Type-Options "nosniff" always;
+
+        location ~ ^/az/(.*/)?\. {
+            deny all;
+        }
+    }
+
     location = /index.html {
         try_files /index.html =404;
         add_header Cache-Control "no-cache, no-store, must-revalidate";

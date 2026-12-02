@@ -2,14 +2,17 @@
 
 const express = require('express');
 const router = express.Router();
-const admin = require('../config/firebase');
+require('../config/firebase');
+const { getApps } = require('firebase-admin/app');
+const { getAuth } = require('firebase-admin/auth');
+const { getMessaging } = require('firebase-admin/messaging');
 const db = require('../db');
 
 // 1. فحص حالة الربط
 router.get('/health', (req, res) => {
   res.json({
     status: 'ok',
-    firebase_initialized: admin.apps.length > 0,
+    firebase_initialized: getApps().length > 0,
     db_available: db.dbAvailable,
   });
 });
@@ -25,7 +28,7 @@ router.post('/sync', async (req, res) => {
     }
 
     // التحقق من صحة التوكن عبر خوادم جوجل
-    const decoded = await admin.auth().verifyIdToken(idToken);
+    const decoded = await getAuth().verifyIdToken(idToken);
     const { uid, email, phone_number, name } = decoded;
     const { fcmToken } = req.body;
 
@@ -68,7 +71,7 @@ router.post('/send-notification', async (req, res) => {
       return res.status(404).json({ error: 'User has no registered FCM token' });
     }
 
-    const messageId = await admin.messaging().send({
+    const messageId = await getMessaging().send({
       token,
       notification: { title, body },
       data: data || {},

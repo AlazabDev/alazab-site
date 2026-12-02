@@ -4,7 +4,7 @@
  * Production-safe local MCP-style gateway bound to 127.0.0.1.
  * Exposes operational tools for:
  *  - Maintenance Gateway lifecycle
- *  - Daftra OpenAPI operations (200 generated operations)
+ *  - AZ knowledge access (read-only)
  *  - WhatsApp → Seafile ingest database checks
  *  - Seafile library checks
  *  - System/diagnostic tools
@@ -19,6 +19,7 @@ const fs = require('fs');
 const os = require('os');
 const axios = require('axios');
 const { Pool } = require('pg');
+const { createStore: createAzStore } = require('./knowledge/tools');
 
 require('dotenv').config({ path: path.join(__dirname, '..', '.env') });
 
@@ -70,9 +71,16 @@ function loadJson(relativePath, fallback) {
   }
 }
 
-const daftraCatalog = loadJson('catalog/daftra-operations.json', { count: 0, operations: [] });
 const maintenanceCatalog = loadJson('catalog/maintenance-tools.json', { actions: [], workflow_stages: [] });
-const daftraOperations = new Map((daftraCatalog.operations || []).map((op) => [op.key, op]));
+
+const AZ_KNOWLEDGE_ROOT = process.env.AZ_KNOWLEDGE_ROOT || path.resolve(__dirname, '../../public/az');
+let azStoreInstance = null;
+function getAzStore() {
+  if (!azStoreInstance) {
+    azStoreInstance = createAzStore(AZ_KNOWLEDGE_ROOT, { writable: false });
+  }
+  return azStoreInstance;
+}
 
 function createWaIngestPool() {
   const host = env('WA_INGEST_PG_HOST', 'PG_HOST');
@@ -114,126 +122,6 @@ async function callMaintenanceGateway(payload) {
     timeout: Number(process.env.MCP_MAINTENANCE_TIMEOUT_MS || 60000),
   });
   return response.data;
-}
-
-function getDaftraConfig() {
-  const subdomain = env('DAFTRA_SUBDOMAIN') || 'alazab-co';
-  const baseUrl = (env('DAFTRA_BASE_URL', 'DAFTRA_URL') || `https://${subdomain}.daftra.com/api2`).replace(/\/+$/, '');
-  return {
-    subdomain,
-    baseUrl,
-    apiKey: env('DAFTRA_API_KEY'),
-    accessToken: env('DAFTRA_ACCESS_TOKEN'),
-  };
-}
-
-function buildPathFromTemplate(pathTemplate, pathParams = {}) {
-  let urlPath = pathTemplate;
-  const params = { format: '.json', ...pathParams };
-
-  for (const match of urlPath.matchAll(/\{([^}]+)\}/g)) {
-    const name = match[1];
-    const value = params[name];
-    if (value === undefined || value === null) {
-      throw new Error(`Missing path parameter: ${name}`);
-    }
-    urlPath = urlPath.replace(`{${name}}`, encodeURIComponent(String(value)));
-  }
-
-  return urlPath;
-}
-
-async function callDaftraOperation(operationKey, payload = {}) {
-  const op = daftraOperations.get(operationKey);
-  if (!op) {
-    throw new Error(`Unknown Daftra operation: ${operationKey}`);
-  }
-
-  const cfg = getDaftraConfig();
-  const pathParams = payload.path_params || payload.pathParams || {};
-  const query = payload.query || {};
-  const body = payload.body ?? payload.data ?? undefined;
-  const urlPath = buildPathFromTemplate(op.path, pathParams);
-
-  const headers = {
-    Accept: 'application/json',
-    'Content-Type': 'application/json',
-  };
-
-  if (cfg.accessToken) headers.Authorization = `Bearer ${cfg.accessToken}`;
-  if (cfg.apiKey) headers.apikey = cfg.apiKey;
-
-  const response = await axios({
-    method: op.method,
-    url: `${cfg.baseUrl}${urlPath}`,
-    params: query,
-    data: ['GET', 'DELETE'].includes(op.method) ? undefined : body,
-    headers,
-    timeout: Number(process.env.MCP_DAFTRA_TIMEOUT_MS || 60000),
-    validateStatus: () => true,
-  });
-
-  return {
-    operation: op,
-    request: {
-      method: op.method,
-      url: `${cfg.baseUrl}${urlPath}`,
-      query,
-      has_body: body !== undefined,
-      auth: {
-        apikey: Boolean(cfg.apiKey),
-        bearer: Boolean(cfg.accessToken),
-      },
-    },
-    status: response.status,
-    ok: response.status >= 200 && response.status < 300,
-    data: response.data,
-  };
-}
-
-async function callDaftraCrud(resource, action, payload = {}) {
-  const resourceMap = {
-    clients: 'clients',
-    invoices: 'invoices',
-    estimates: 'estimates',
-    products: 'products',
-    expenses: 'expenses',
-    suppliers: 'suppliers',
-    work_orders: 'work_orders',
-    invoice_payments: 'invoice_payments',
-    purchase_invoices: 'purchase_invoices',
-    stores: 'stores',
-    taxes: 'taxes',
-    staff: 'staff',
-  };
-
-  const group = resourceMap[resource] || resource;
-  const keyByAction = {
-    list: `daftra.${group}.list`,
-    create: `daftra.${group}.create`,
-    get: `daftra.${group}.get_one`,
-    update: `daftra.${group}.update`,
-    delete: `daftra.${group}.delete`,
-  };
-
-  const key = keyByAction[action];
-  if (!key) throw new Error(`Unsupported Daftra CRUD action: ${action}`);
-
-  const normalizedPayload = { ...payload };
-  if (['get', 'update', 'delete'].includes(action)) {
-    normalizedPayload.path_params = {
-      ...(payload.path_params || payload.pathParams || {}),
-      id: payload.id || payload?.path_params?.id || payload?.pathParams?.id,
-      format: payload.format || '.json',
-    };
-  } else {
-    normalizedPayload.path_params = {
-      ...(payload.path_params || payload.pathParams || {}),
-      format: payload.format || '.json',
-    };
-  }
-
-  return callDaftraOperation(key, normalizedPayload);
 }
 
 function getSeafileConfig() {
@@ -292,12 +180,10 @@ const toolDefinitions = {
       uptime: process.uptime(),
       memory: process.memoryUsage(),
       catalog: {
-        daftra_operations: daftraCatalog.count,
         maintenance_actions: maintenanceCatalog.actions?.length || 0,
       },
       env: {
         maintenance_gateway: mask(env('MAINTENANCE_GATEWAY_URL', 'UBERFIX_GATEWAY_URL')),
-        daftra_base_url: mask(env('DAFTRA_BASE_URL', 'DAFTRA_URL')),
         seafile_base_url: mask(env('SEAFILE_BASE_URL')),
         wa_ingest_db: mask(env('WA_INGEST_PG_DATABASE', 'PG_DATABASE')),
       },
@@ -337,7 +223,7 @@ const toolDefinitions = {
     title: 'Get one tool schema',
     input: { tool: 'required tool name' },
     run: async (payload = {}) => {
-      const def = toolDefinitions[payload.tool];
+      const def = Object.hasOwn(toolDefinitions, payload.tool) ? toolDefinitions[payload.tool] : null;
       if (!def) throw new Error(`Unknown tool: ${payload.tool}`);
       return { name: payload.tool, title: def.title, input: def.input || {} };
     },
@@ -407,46 +293,6 @@ const toolDefinitions = {
       return { request_id, request_number: created.request_number, steps };
     },
   },
-
-  'daftra.list_operations': {
-    title: 'List generated Daftra OpenAPI operations',
-    input: { search: 'optional search text', tag: 'optional tag', limit: 'optional number' },
-    run: async (payload = {}) => {
-      const search = String(payload.search || '').toLowerCase();
-      const tag = String(payload.tag || '').toLowerCase();
-      const limit = limitValue(payload.limit, 50, 500);
-      const operations = (daftraCatalog.operations || [])
-        .filter((op) => !search || `${op.key} ${op.summary} ${op.path}`.toLowerCase().includes(search))
-        .filter((op) => !tag || (op.tags || []).join(' ').toLowerCase().includes(tag))
-        .slice(0, limit);
-      return { total: daftraCatalog.count, count: operations.length, operations };
-    },
-  },
-
-  'daftra.call_operation': {
-    title: 'Call any Daftra OpenAPI operation by generated key',
-    input: { operation_key: 'required key from daftra.list_operations', path_params: 'object', query: 'object', body: 'object' },
-    run: async (payload = {}) => callDaftraOperation(payload.operation_key || payload.key, payload),
-  },
-
-  'daftra.crud': {
-    title: 'Generic Daftra CRUD helper for common resources',
-    input: { resource: 'clients|invoices|estimates|products|expenses|suppliers|work_orders|...', action: 'list|create|get|update|delete', id: 'optional', query: 'optional', body: 'optional' },
-    run: async (payload = {}) => callDaftraCrud(payload.resource, payload.action, payload),
-  },
-
-  'daftra.clients.list': { title: 'List Daftra clients', input: { query: 'object optional' }, run: async (p = {}) => callDaftraCrud('clients', 'list', p) },
-  'daftra.clients.create': { title: 'Create Daftra client', input: { body: 'Daftra Client body' }, run: async (p = {}) => callDaftraCrud('clients', 'create', p) },
-  'daftra.clients.get': { title: 'Get Daftra client', input: { id: 'required' }, run: async (p = {}) => callDaftraCrud('clients', 'get', p) },
-  'daftra.clients.update': { title: 'Update Daftra client', input: { id: 'required', body: 'object' }, run: async (p = {}) => callDaftraCrud('clients', 'update', p) },
-  'daftra.invoices.list': { title: 'List Daftra invoices', input: { query: 'object optional' }, run: async (p = {}) => callDaftraCrud('invoices', 'list', p) },
-  'daftra.invoices.create': { title: 'Create Daftra invoice', input: { body: 'Daftra Invoice body' }, run: async (p = {}) => callDaftraCrud('invoices', 'create', p) },
-  'daftra.invoices.get': { title: 'Get Daftra invoice', input: { id: 'required' }, run: async (p = {}) => callDaftraCrud('invoices', 'get', p) },
-  'daftra.invoices.update': { title: 'Update Daftra invoice', input: { id: 'required', body: 'object' }, run: async (p = {}) => callDaftraCrud('invoices', 'update', p) },
-  'daftra.products.list': { title: 'List Daftra products', input: { query: 'object optional' }, run: async (p = {}) => callDaftraCrud('products', 'list', p) },
-  'daftra.products.create': { title: 'Create Daftra product', input: { body: 'Daftra Product body' }, run: async (p = {}) => callDaftraCrud('products', 'create', p) },
-  'daftra.expenses.list': { title: 'List Daftra expenses', input: { query: 'object optional' }, run: async (p = {}) => callDaftraCrud('expenses', 'list', p) },
-  'daftra.work_orders.list': { title: 'List Daftra work orders', input: { query: 'object optional' }, run: async (p = {}) => callDaftraCrud('work_orders', 'list', p) },
 
   'wa_ingest.stats': {
     title: 'WhatsApp-Seafile ingest database counters',
@@ -541,6 +387,30 @@ const toolDefinitions = {
       return seafileRequest('GET', `/api2/repos/${repoId}/`);
     },
   },
+
+  'az.context': {
+    title: 'Load /az portal manifest and latest handover session directly from public/az',
+    input: {},
+    run: async () => getAzStore().context(),
+  },
+
+  'az.list': {
+    title: 'List directories and files in public/az (decoupled from build)',
+    input: { relative_path: 'optional relative path', offset: 'optional integer', limit: 'optional integer (1-200)' },
+    run: async (payload = {}) => getAzStore().list(payload),
+  },
+
+  'az.read': {
+    title: 'Read a UTF-8 text document from public/az with pagination',
+    input: { relative_path: 'required relative path', offset: 'optional byte offset', limit: 'optional byte limit (max 65536)' },
+    run: async (payload = {}) => getAzStore().read(payload),
+  },
+
+  'az.search': {
+    title: 'Search filenames and text content inside public/az',
+    input: { query: 'required search query (1-200 chars)', relative_path: 'optional subdirectory scope', limit: 'optional integer (1-50)' },
+    run: async (payload = {}) => getAzStore().search(payload),
+  },
 };
 
 function getToolNames() {
@@ -548,7 +418,7 @@ function getToolNames() {
 }
 
 async function runTool(tool, payload) {
-  const definition = toolDefinitions[tool];
+  const definition = Object.hasOwn(toolDefinitions, tool) ? toolDefinitions[tool] : null;
   if (!definition) {
     const err = new Error(`Unknown tool: ${tool}`);
     err.statusCode = 404;
@@ -571,7 +441,11 @@ function validateInternalKey(req, res, next) {
   const expected = process.env.MCP_INTERNAL_KEY;
   const received = req.headers['x-mcp-key'] || req.headers['x-api-key'];
   if (!expected) return res.status(500).json({ ok: false, error: 'MCP_INTERNAL_KEY is missing' });
-  if (received !== expected) return res.status(401).json({ ok: false, error: 'Invalid MCP key' });
+  const recBuf = Buffer.from(String(received || ''), 'utf8');
+  const expBuf = Buffer.from(String(expected), 'utf8');
+  if (recBuf.length !== expBuf.length || !crypto.timingSafeEqual(recBuf, expBuf)) {
+    return res.status(401).json({ ok: false, error: 'Invalid MCP key' });
+  }
   return next();
 }
 
@@ -589,7 +463,7 @@ app.get('/tools', validateInternalKey, async (req, res) => {
   res.json({ ...result, requestId: req.requestId });
 });
 
-app.post('/call', validateInternalKey, async (req, res) => {
+async function handleToolCall(req, res) {
   try {
     const { tool, payload } = req.body || {};
     if (!tool || typeof tool !== 'string') {
@@ -605,16 +479,13 @@ app.post('/call', validateInternalKey, async (req, res) => {
       requestId: req.requestId,
     });
   }
-});
+}
 
-// Legacy endpoint retained for existing callers: { tool, payload }
-app.post('/mcp', validateInternalKey, async (req, res) => {
-  req.url = '/call';
-  return app._router.handle(req, res);
-});
+// Legacy and current REST endpoints share the same handler.
+app.post(['/call', '/mcp'], validateInternalKey, handleToolCall);
 
 // Unified action endpoint: { action, payload }. Dots are recommended.
-app.post('/v1', validateInternalKey, async (req, res) => {
+app.post(['/v1', '/v1/'], validateInternalKey, async (req, res) => {
   try {
     const { action, payload } = req.body || {};
     const tool = String(action || '').replace(/:/g, '.');
@@ -631,15 +502,6 @@ app.post('/v1', validateInternalKey, async (req, res) => {
   }
 });
 
-app.post('/v1/', validateInternalKey, async (req, res) => {
-  req.url = '/v1';
-  return app._router.handle(req, res);
-});
-
-app.get('/catalog/daftra', validateInternalKey, (req, res) => {
-  res.json(daftraCatalog);
-});
-
 app.get('/catalog/maintenance', validateInternalKey, (req, res) => {
   res.json(maintenanceCatalog);
 });
@@ -650,7 +512,7 @@ app.use((req, res) => {
 
 const server = app.listen(PORT, '127.0.0.1', () => {
   console.log(`${APP_NAME} v${APP_VERSION} running on http://127.0.0.1:${PORT}`);
-  console.log(`MCP tools: ${getToolNames().length}; Daftra operations: ${daftraCatalog.count || 0}`);
+  console.log(`MCP tools: ${getToolNames().length}`);
 });
 
 async function shutdown(signal) {

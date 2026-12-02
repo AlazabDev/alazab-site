@@ -1,0 +1,93 @@
+{
+  "schema_version": "1.0",
+  "brand": "ALAZAB Construction",
+  "website": "https://alazab.com",
+  "canonical_url": "https://alazab.com/brand/",
+  "access": "public-read-only",
+  "authentication_required": false,
+  "colors": {
+    "navy": "#030957",
+    "gold": "#FFB900",
+    "white": "#FFFFFF"
+  },
+  "wordmark": "al-azab.co",
+  "design_meaning": {
+    "logo": "Roof spans A to Z, representing end-to-end services. Preserve original lettering and asymmetric roof placement.",
+    "icon": "Two rulers represent engineering; the dotted matrix represents ART."
+  },
+  "usage": "Public retrieval does not imply an unrestricted trademark license. Do not redraw or alter brand assets.",
+  "assets": [
+    {
+      "id": "logo-navy",
+      "type": "logo",
+      "variant": "light",
+      "background": "transparent",
+      "url": "https://alazab.com/brand/logo-navy.png",
+      "media_type": "image/png",
+      "width": 4000,
+      "height": 2000,
+      "bytes": 538151,
+      "sha256": "bbde403c8a3ad85df9116fffe650fde7ef1371e34a451101ec5e5defe9d40d21"
+    },
+    {
+      "id": "logo-white",
+      "type": "logo",
+      "variant": "dark",
+      "background": "transparent",
+      "url": "https://alazab.com/brand/logo-white.png",
+      "media_type": "image/png",
+      "width": 4000,
+      "height": 2000,
+      "bytes": 459995,
+      "sha256": "6743398434fffd9e620b6dc3856a2ddd3a7037cda918678d2524bd641e86d777"
+    },
+    {
+      "id": "logo-navy-on-white",
+      "type": "logo",
+      "variant": "light",
+      "background": "white",
+      "url": "https://alazab.com/brand/logo-navy-on-white.png",
+      "media_type": "image/png",
+      "width": 4000,
+      "height": 2000,
+      "bytes": 531202,
+      "sha256": "640ae0e262e7383f5e6c0864d36a055b43c977f1e37017fe16299ccf1e28d223"
+    },
+    {
+      "id": "logo-white-on-navy",
+      "type": "logo",
+      "variant": "dark",
+      "background": "navy",
+      "url": "https://alazab.com/brand/logo-white-on-navy.png",
+      "media_type": "image/png",
+      "width": 4000,
+      "height": 2000,
+      "bytes": 539273,
+      "sha256": "f9bca47e243330728a46d0c2eb3882e30edb966e28e36598014623c92b5783e3"
+    },
+    {
+      "id": "icon-navy",
+      "type": "icon",
+      "variant": "light",
+      "background": "transparent",
+      "url": "https://alazab.com/brand/icon-navy.png",
+      "media_type": "image/png",
+      "width": 1254,
+      "height": 1254,
+      "bytes": 937111,
+      "sha256": "a1f70817e012f708f82cb08cd7dd56f946c0eceb2015179200e1af2d287e8184"
+    },
+    {
+      "id": "icon-white",
+      "type": "icon",
+      "variant": "dark",
+      "background": "transparent",
+      "url": "https://alazab.com/brand/icon-white.png",
+      "media_type": "image/png",
+      "width": 1254,
+      "height": 1254,
+      "bytes": 857197,
+      "sha256": "cb3820d58faf1eeb8363e9d2c8b93c123368ba503110c6a9c2bda942d012784c"
+    }
+  ]
+}

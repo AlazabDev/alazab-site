@@ -40,3 +40,11 @@ Bilingual (Arabic/English) construction, fit-out, and facility maintenance compa
 - [حذف البيانات](https://alazab.com/data-deletion): طلب حذف البيانات الشخصية.
 - [التواصل القانوني](https://alazab.com/legal-contact): بيانات الجهة القانونية.
 - [خريطة الموقع](https://alazab.com/sitemap): فهرس صفحات الموقع.
+
+## Team & AI-Agent Knowledge Portal (/az)
+
+Decoupled from frontend builds and served live directly from `/var/www/core/alazab-site/public/az`:
+
+- [بوابة /az الموحدة](https://alazab.com/az/): فهرس أقسام المعرفة والتشغيل والوكلاء.
+- [بيان البوابة / Manifest](https://alazab.com/az/manifest.json): فهرس JSON لجميع الوحدات المتاحة تحت `/az/`.
+- [واجهة القراءة والبحث /api/az](https://alazab.com/api/az): واجهة JSON مباشرة للقراءة والتصفح والبحث (`manifest`, `context`, `list`, `read`, `search`).

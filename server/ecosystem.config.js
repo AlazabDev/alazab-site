@@ -22,7 +22,7 @@ module.exports = {
       exp_backoff_restart_delay: 4000,
       max_memory_restart: '192M',
       kill_timeout: 5000,
-      env_production: { NODE_ENV: 'production', KNOWLEDGE_MCP_PORT: 4018, KNOWLEDGE_MCP_AUTH_MODE: 'local',
+      env_production: { NODE_ENV: 'production', KNOWLEDGE_MCP_PORT: 4018,
         AZ_KNOWLEDGE_WRITE_ENABLED: 'true',
         AZ_KNOWLEDGE_ROOT: '/var/www/core/alazab-site/public/az' },
       error_file: './logs/knowledge-mcp-error.log',

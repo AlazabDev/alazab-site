@@ -1,5 +1,0 @@
-# Knowledge OAuth deployment
-
-The Knowledge process uses local OAuth exclusively. Existing operations MCP remains unchanged. Two distinct randomly generated secrets are required in server/.env. Client ID is alazab-knowledge. Authentication method is client_secret_basic. Stable redirect is https://chatgpt.com/connector_platform_oauth_redirect; verify this exact value in the ChatGPT connection page. The issuer is https://api.alazab.com/knowledge. All POST /knowledge/mcp requests require a valid access token. OAuth access and refresh tokens are held in process memory and revoked on restart. No secrets are committed.
-
-Before restarting: merge the three new exact Nginx locations from server/deploy/nginx/api-alazab-knowledge-mcp.locations.conf into the active api.alazab.com TLS server block (or reload its existing include); run nginx -t. Run node --test mcp/knowledge/oauth.test.js from server/. Existing Knowledge tests may require updating the expected writable tool count to nine. Verify OAuth metadata over HTTPS, then refresh the ChatGPT connection and perform actual read/write tests. Do not publish confidential information in public/az.

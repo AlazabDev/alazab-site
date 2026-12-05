@@ -141,7 +141,131 @@ function createStore(rootDir, { writable = false } = {}) {
     writeQueue=task.catch(()=>{});
     return task;
   }
-  return {list,read,search,context,saveSession};
+
+  function checkWrite(publish_safe) {
+    if (!writable) throw Error('Writing is disabled');
+    if (publish_safe !== true)
+      throw Error('Content must be safe for public publication');
+  }
+
+  function queuedWrite(handler) {
+    const task = writeQueue.then(handler);
+    writeQueue = task.catch(()=>{});
+    return task;
+  }
+
+  async function destination(relative) {
+    const parts = segments(relative);
+    if (!parts.length) throw Error('Root modification denied');
+    const name = parts.pop();
+    const dir = await resolve(parts.join('/'));
+    if (!(await fs.stat(dir)).isDirectory())
+      throw Error('Parent is not a directory');
+    const full = path.join(dir, name);
+    let info = null;
+    try {
+      info = await fs.lstat(full);
+      if (info.isSymbolicLink())
+        throw Error('Symbolic links are denied');
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+    }
+    return {dir, name, full, info};
+  }
+
+  function writeText({
+    relative_path, content, overwrite = false, publish_safe
+  } = {}) {
+    checkWrite(publish_safe);
+    if (!relative_path || !textual(relative_path))
+      throw Error('Supported text file required');
+    if (typeof content !== 'string' ||
+        Buffer.byteLength(content) > MAX_READ)
+      throw Error('Invalid content: maximum 64 KiB');
+
+    return queuedWrite(async()=>{
+      const dest = await destination(relative_path);
+      if (dest.info && !dest.info.isFile())
+        throw Error('Not a regular file');
+      if (dest.info && !overwrite)
+        throw Error('File exists; explicit overwrite required');
+
+      if (overwrite) {
+        await atomicWrite(dest.dir, dest.name, content);
+      } else {
+        await fs.writeFile(dest.full, content, {
+          flag:'wx', mode:0o644
+        });
+      }
+
+      return {
+        ok:true,
+        path:relative_path,
+        url:url(relative_path),
+        bytes:Buffer.byteLength(content)
+      };
+    });
+  }
+
+  function makeDirectory({
+    relative_path, publish_safe
+  } = {}) {
+    checkWrite(publish_safe);
+    const parts = segments(relative_path);
+    if (!parts.length) throw Error('Directory required');
+
+    return queuedWrite(async()=>{
+      let current = '';
+      for (const part of parts) {
+        current = current ? current+'/'+part : part;
+        const dest = await destination(current);
+        if (!dest.info) {
+          await fs.mkdir(dest.full, {mode:0o755});
+        } else if (!dest.info.isDirectory()) {
+          throw Error('Directory path conflicts with file');
+        }
+        await resolve(current);
+      }
+      return {ok:true,path:relative_path,url:url(relative_path)};
+    });
+  }
+
+  function moveFile({
+    source_path, destination_path, publish_safe
+  } = {}) {
+    checkWrite(publish_safe);
+    if (!segments(source_path).length ||
+        !segments(destination_path).length)
+      throw Error('Root modification denied');
+
+    return queuedWrite(async()=>{
+      const source = await resolve(source_path);
+      const stat = await fs.lstat(source);
+      if (!stat.isFile()) throw Error('Only files can be moved');
+      const dest = await destination(destination_path);
+      if (dest.info) throw Error('Destination already exists');
+
+      await fs.link(source,dest.full);
+      try {
+        await fs.unlink(source);
+      } catch(error) {
+        await fs.unlink(dest.full);
+        throw error;
+      }
+      return {
+        ok:true,
+        source:source_path,
+        destination:destination_path,
+        url:url(destination_path)
+      };
+    });
+  }
+
+  return {
+    list,read,search,context,saveSession,
+    writeText,makeDirectory,moveFile
+  };
+
 }
 
 function createTools({ root, writable, securitySchemes }) {
@@ -166,7 +290,56 @@ function createTools({ root, writable, securitySchemes }) {
   if(writable) tools.push(tool('knowledge_save_session','Save session handover',
     'Append a new historical session and atomically update latest.md. Only publish-safe progress, decisions and verified evidence; never secrets or private records.',
     {content:string,publish_safe:{type:'boolean'}},['content','publish_safe'],args=>store.saveSession(args),false));
+
+  if (writable) {
+    const bool = {type:'boolean'};
+
+    const writeTool = tool(
+      'knowledge_write',
+      'Write knowledge file',
+      'Create or update a public-safe UTF-8 text file inside the knowledge root.',
+      {
+        relative_path:string,
+        content:string,
+        overwrite:bool,
+        publish_safe:bool
+      },
+      ['relative_path','content','publish_safe'],
+      args=>store.writeText(args),
+      false
+    );
+    writeTool.annotations.destructiveHint = true;
+    tools.push(writeTool);
+
+    tools.push(tool(
+      'knowledge_mkdir',
+      'Create knowledge directory',
+      'Create directories inside the knowledge root.',
+      {relative_path:string,publish_safe:bool},
+      ['relative_path','publish_safe'],
+      args=>store.makeDirectory(args),
+      false
+    ));
+
+    const moveTool = tool(
+      'knowledge_move',
+      'Move knowledge file',
+      'Move or rename a file inside the knowledge root without overwriting the destination.',
+      {
+        source_path:string,
+        destination_path:string,
+        publish_safe:bool
+      },
+      ['source_path','destination_path','publish_safe'],
+      args=>store.moveFile(args),
+      false
+    );
+    moveTool.annotations.destructiveHint = true;
+    tools.push(moveTool);
+  }
+
   return tools;
+
 }
 
 module.exports={createStore,createTools};

@@ -24,7 +24,9 @@ const AUTH_SUPABASE_KEY =
   process.env.SUPABASE_PUBLISHABLE_KEY ||
   process.env.SUPABASE_ANON_KEY ||
   '';
-const REQUIRED_SCOPE = process.env.OPENAI_MCP_REQUIRED_SCOPE || 'email';
+const REQUIRED_SCOPE = AUTH_MODE === 'local' && KNOWLEDGE ? 'knowledge' : (process.env.OPENAI_MCP_REQUIRED_SCOPE || 'email');
+const localOAuth = AUTH_MODE === 'local' && KNOWLEDGE ? require('../knowledge/oauth').createOAuth({ origin: PUBLIC_ORIGIN, resource: RESOURCE, scope: REQUIRED_SCOPE }) : null;
+if (AUTH_MODE === 'local' && !localOAuth) throw Error('Local OAuth is restricted to Knowledge MCP');
 const ALLOWED_ROLES = new Set(
   String(process.env.OPENAI_MCP_ALLOWED_ROLES || 'admin,user')
     .split(',')
@@ -157,6 +159,7 @@ async function loadUserRoles(token, userId) {
 }
 
 async function authenticate(req) {
+  if (localOAuth) return localOAuth.authenticate(req);
   if (AUTH_MODE === 'none') {
     return {
       user: { id: 'development', email: 'development@local' },
@@ -409,6 +412,7 @@ function validateOrigin(req, res, next) {
 const app = express();
 app.disable('x-powered-by');
 app.use(express.json({ limit: '1mb' }));
+if (localOAuth) localOAuth.mount(app);
 app.use(validateOrigin);
 
 app.get('/health', (_req, res) => {
@@ -425,6 +429,7 @@ app.get('/health', (_req, res) => {
 });
 
 app.get('/.well-known/oauth-protected-resource', (_req, res) => {
+  if (localOAuth) return res.json(localOAuth.resourceMetadata);
   if (AUTH_MODE !== 'supabase') {
     return res.json({ resource: RESOURCE, scopes_supported: [] });
   }
@@ -448,6 +453,13 @@ app.delete('/mcp', (_req, res) => {
 });
 
 app.post('/mcp', async (req, res) => {
+  if (localOAuth) {
+    try { localOAuth.authenticate(req); }
+    catch (_) {
+      res.set('WWW-Authenticate', oauthChallenge('invalid_token', 'Authentication is required'));
+      return res.status(401).json(jsonRpcError(req.body?.id ?? null, -32001, 'Authentication required'));
+    }
+  }
   const body = req.body;
 
   if (!body || body.jsonrpc !== '2.0' || typeof body.method !== 'string') {

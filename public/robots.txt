@@ -1,18 +1,35 @@
-User-agent: Googlebot
-Allow: /
+# ALAZAB - Robots Policy 2027
 
+# Search Engines
+User-agent: Googlebot
 User-agent: Bingbot
 Allow: /
 
+# OpenAI
+User-agent: OAI-SearchBot
+User-agent: ChatGPT-User
+User-agent: GPTBot
+Allow: /
+
+# AI Crawlers
+User-agent: ClaudeBot
+User-agent: Claude-SearchBot
+User-agent: Claude-User
+User-agent: PerplexityBot
+User-agent: Perplexity-User
+User-agent: Google-Extended
+Allow: /
+
+# Social Media
 User-agent: Twitterbot
-Allow: /
-
 User-agent: facebookexternalhit
+User-agent: LinkedInBot
 Allow: /
 
+# Default Policy
 User-agent: *
 Allow: /
 
+# Discovery
 Sitemap: https://alazab.com/sitemap.xml
-
 Agentmap: https://alazab.com/.well-known/ard.json

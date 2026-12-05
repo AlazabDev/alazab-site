@@ -35,6 +35,7 @@ test('knowledge filesystem boundaries, paging, search and session continuity',as
     assert.equal((await writable.context()).latest.text,'# Session\nVerified progress\n');
     assert.equal((await writable.read({relative_path:result.path})).text,'# Session\nVerified progress\n');
     assert.equal(createTools({root,writable:false,securitySchemes:[]}).length,5);
-    assert.equal(createTools({root,writable:true,securitySchemes:[]}).length,6);
+    // save_session + write + mkdir + move join the five read tools: nine in total.
+    assert.equal(createTools({root,writable:true,securitySchemes:[]}).length,9);
   } finally {await fs.rm(tmp,{recursive:true,force:true});}
 });

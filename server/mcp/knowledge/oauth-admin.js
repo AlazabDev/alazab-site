@@ -7,6 +7,8 @@
  *
  *   node mcp/knowledge/oauth-admin.js init [--client-id ID] [--name NAME] [--redirect URI]...
  *   node mcp/knowledge/oauth-admin.js status
+ *   node mcp/knowledge/oauth-admin.js add-client --client ID [--name NAME] [--redirect URI]... [--scope read|rw]
+ *   node mcp/knowledge/oauth-admin.js remove-client --client ID
  *   node mcp/knowledge/oauth-admin.js add-redirect URI [--client ID]
  *   node mcp/knowledge/oauth-admin.js remove-redirect URI [--client ID]
  *   node mcp/knowledge/oauth-admin.js rotate-secret [--client ID]
@@ -79,6 +81,33 @@ async function main() {
         state_dir: stateDir, epoch: state.epoch, admin: state.admin.id, refresh_tokens: Object.keys(state.refresh).length,
         clients: Object.fromEntries(Object.entries(state.clients).map(([id, c]) => [id, { name: c.name, scopes: c.scopes, redirect_uris: c.redirect_uris }])),
       }, null, 2));
+      return;
+    }
+    case 'add-client': {
+      if (!/^[A-Za-z0-9._-]{3,64}$/.test(clientId) || !flags.client) throw new Error('--client must be 3-64 characters of A-Z a-z 0-9 . _ -');
+      const redirects = (flags.redirect || []).map(validateRedirectUri);
+      if (!redirects.length) throw new Error('At least one --redirect URI is required');
+      const mode = last(flags, 'scope', 'rw');
+      if (!['read', 'rw'].includes(mode)) throw new Error('--scope must be read or rw');
+      const scopes = mode === 'read' ? ['knowledge:read'] : [...PERMISSION_SCOPES];
+      const secret = generateClientSecret();
+      store.mutate((s) => {
+        if (Object.hasOwn(s.clients, clientId)) throw new Error(`Client already exists: ${clientId}`);
+        s.clients[clientId] = { name: last(flags, 'name', clientId), secret_hash: hashClientSecret(secret), redirect_uris: [...new Set(redirects)], scopes };
+      });
+      console.log(JSON.stringify({
+        mcp_url: resource, client_id: clientId, client_secret: secret, token_endpoint_auth_method: 'client_secret_basic',
+        scopes, redirect_uris: redirects, note: 'Shown once. Store the secret in the agent connector.',
+      }, null, 2));
+      return;
+    }
+    case 'remove-client': {
+      store.mutate((s) => {
+        requireClient(s);
+        delete s.clients[clientId];
+        s.refresh = Object.fromEntries(Object.entries(s.refresh).filter(([, r]) => r.client_id !== clientId));
+      });
+      console.log(`Removed client ${clientId}; its tokens stop working immediately.`);
       return;
     }
     case 'add-redirect': {

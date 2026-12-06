@@ -47,6 +47,19 @@ The script fast-forwards git, runs the automated tests (real OAuth flow and all 
 starts a staging instance on :4118 against the real state and storage (read-only), installs the nginx snippet with
 `nginx -t`, reloads only `alazab-knowledge-mcp`, smoke-tests :4018 and the public URL, and rolls back on any failure.
 
+## `mcp` command (agents)
+
+    install -m 755 /var/www/core/alazab-site/server/deploy/mcp-admin.sh /usr/local/sbin/mcp
+
+    mcp aa <name> [redirect-uri] [--read]   add an agent (OAuth client); `claude` and `chatgpt` use their documented callback
+    mcp ac [name]                           check: service, public endpoints, a real authenticated read per agent
+    mcp an <name>                           renew the agent's client secret
+    mcp ar <name> <uri> | ad <name> | ls    add redirect URI / delete agent / list agents
+    mcp ap | ax                             renew admin password / revoke every token
+
+Each agent gets its own Client ID and Secret, so one can be renewed or removed without touching the others.
+`bash server/ts-links.sh` also runs the Knowledge MCP checks.
+
 ## Tests
 
     pnpm run mcp:knowledge:test     # or: node --test mcp/knowledge/knowledge.test.js mcp/knowledge/oauth.test.js

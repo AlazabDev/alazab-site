@@ -441,4 +441,74 @@ else
   bad "$code_unauth" "GET" "${BASE_URL}/mcp-uberfix/sse (VULNERABILITY: Missing 401)"
 fi
 
+echo
+echo "===== KNOWLEDGE MCP (local OAuth 2.1) ====="
+KNOWLEDGE_ORIGIN="${KNOWLEDGE_ORIGIN:-https://api.alazab.com}"
+KNOW_ADMIN_JS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/mcp/knowledge/oauth-admin.js"
+
+know_get() { curl -sS --max-time 10 "$KNOWLEDGE_ORIGIN$1" 2>/dev/null || true; }
+know_json() { node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{try{process.stdout.write(String(eval("(j)=>"+process.argv[1])(JSON.parse(d))??""))}catch{}})' "$1"; }
+
+check_knowledge_public() {
+  local path="$1" code
+  code="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 "$KNOWLEDGE_ORIGIN$path" 2>/dev/null || true)"
+  if [ "$code" = "200" ]; then ok "$code" "GET" "$KNOWLEDGE_ORIGIN$path"; else bad "${code:-000}" "GET" "$KNOWLEDGE_ORIGIN$path"; fi
+}
+
+check_knowledge_challenge() {
+  local url="$KNOWLEDGE_ORIGIN/knowledge/mcp" hdr
+  hdr="$(curl -sS --max-time 10 -D - -o /dev/null -X POST -H 'content-type: application/json' \
+    -d '{"jsonrpc":"2.0","id":1,"method":"initialize"}' "$url" 2>/dev/null | tr -d '\r' || true)"
+  if printf '%s' "$hdr" | head -1 | grep -q ' 401' && printf '%s' "$hdr" | grep -qi '^www-authenticate: Bearer .*resource_metadata='; then
+    ok_lock "401" "POST" "$url" "(no token -> 401 + resource_metadata)"
+  else
+    bad "FAIL" "POST" "$url (VULNERABILITY: expected 401 + resource_metadata)"
+  fi
+}
+
+check_knowledge_metadata() {
+  local meta got
+  meta="$(know_get /.well-known/oauth-authorization-server/knowledge)"
+  got="$(printf '%s' "$meta" | know_json 'JSON.stringify([j.issuer,j.code_challenge_methods_supported,j.token_endpoint_auth_methods_supported,j.authorization_response_iss_parameter_supported])')"
+  if [ "$got" = "[\"$KNOWLEDGE_ORIGIN/knowledge\",[\"S256\"],[\"client_secret_basic\"],true]" ]; then
+    ok_lock "200" "GET" "AS metadata" "(issuer, S256, client_secret_basic, RFC 9207)"
+  else
+    bad "FAIL" "GET" "AS metadata unexpected: $got"
+  fi
+  got="$(know_get /.well-known/oauth-protected-resource/knowledge/mcp | know_json 'j.resource+" "+j.authorization_servers[0]')"
+  if [ "$got" = "$KNOWLEDGE_ORIGIN/knowledge/mcp $KNOWLEDGE_ORIGIN/knowledge" ]; then
+    ok_lock "200" "GET" "protected-resource metadata" "(resource bound to the MCP URL)"
+  else
+    bad "FAIL" "GET" "protected-resource metadata unexpected: $got"
+  fi
+}
+
+check_knowledge_authenticated() {
+  local url="$KNOWLEDGE_ORIGIN/knowledge/mcp" tok r id
+  rpc_k() { curl -sS --max-time 15 -X POST "$url" -H @<(printf 'Authorization: Bearer %s' "$1") -H 'content-type: application/json' \
+    -H 'accept: application/json, text/event-stream' -H 'mcp-protocol-version: 2025-06-18' -d "$2" 2>/dev/null || true; }
+
+  r="$(rpc_k "forged.token.value" '{"jsonrpc":"2.0","id":1,"method":"tools/list"}')"
+  if [ "$(printf '%s' "$r" | know_json 'j.error.code')" = "-32001" ]; then ok_lock "401" "POST" "$url" "(forged token rejected)"; else bad "FAIL" "POST" "$url (forged token was NOT rejected)"; fi
+
+  if [ ! -f "$KNOW_ADMIN_JS" ] || ! command -v node >/dev/null; then bad "SKIP" "POST" "oauth-admin.js not available: authenticated checks skipped"; return; fi
+  for id in $(node "$KNOW_ADMIN_JS" status 2>/dev/null | know_json 'Object.keys(j.clients).join(" ")'); do
+    tok="$(node "$KNOW_ADMIN_JS" mint-token --client "$id" --scope knowledge:read --ttl 60 2>/dev/null || true)"
+    if [ -z "$tok" ]; then bad "FAIL" "POST" "agent $id: could not mint a test token"; continue; fi
+    r="$(rpc_k "$tok" '{"jsonrpc":"2.0","id":2,"method":"tools/list"}')"
+    n="$(printf '%s' "$r" | know_json 'j.result.tools.length')"
+    if [ -n "$n" ] && [ "$n" -ge 5 ] 2>/dev/null; then ok_lock "200" "POST" "$url tools/list agent=$id" "(${n} tools, short-lived token not printed)"; else bad "FAIL" "POST" "agent $id tools/list: ${r:0:100}"; fi
+    r="$(rpc_k "$tok" '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"knowledge_list","arguments":{"limit":1}}}')"
+    if [ "$(printf '%s' "$r" | know_json 'j.result&&!j.result.isError')" = "true" ]; then ok_lock "200" "POST" "$url knowledge_list agent=$id" "(read)"; else bad "FAIL" "POST" "agent $id knowledge_list: ${r:0:100}"; fi
+  done
+}
+
+check_knowledge_public /knowledge/health
+check_knowledge_public /.well-known/oauth-protected-resource/knowledge/mcp
+check_knowledge_public /.well-known/oauth-authorization-server/knowledge
+check_knowledge_public /.well-known/openid-configuration/knowledge
+check_knowledge_challenge
+check_knowledge_metadata
+check_knowledge_authenticated
+
 echo "===== DONE ====="

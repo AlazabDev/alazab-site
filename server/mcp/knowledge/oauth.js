@@ -200,13 +200,14 @@ function signJwt(state, claims) {
   return `${header}.${payload}.${b64u(signature)}`;
 }
 
-function mintAccessToken(state, { issuer, resource, clientId, scope, ttl = ACCESS_TTL_S, now = Date.now() }) {
+function mintAccessToken(state, { issuer, resource, clientId, scope, ttl = ACCESS_TTL_S, now = Date.now(), grantType = 'authorization_code' }) {
   const iat = Math.floor(now / 1000);
   return signJwt(state, {
     iss: issuer,
-    sub: state.admin.id,
+    sub: grantType === 'client_credentials' ? `service:${clientId}` : state.admin.id,
     aud: resource,
     client_id: clientId,
+    grant_type: grantType,
     scope,
     ep: state.epoch,
     iat,
@@ -248,7 +249,16 @@ function verifyJwt(state, token, { issuer, resource, now = Date.now() }) {
   if (!Number.isFinite(claims.exp) || claims.exp <= seconds) throw new OAuthError('invalid_token', 'Token expired', 401);
   if (claims.nbf !== undefined && claims.nbf > seconds) throw new OAuthError('invalid_token', 'Token not active yet', 401);
   if (claims.ep !== state.epoch) throw new OAuthError('invalid_token', 'Token has been revoked', 401);
-  if (claims.sub !== state.admin.id) throw new OAuthError('invalid_token', 'Token subject mismatch', 401);
+  const machineGrant = claims.grant_type === 'client_credentials';
+  if (machineGrant && claims.client_id !== 'azauth') {
+    throw new OAuthError('invalid_token', 'Machine client not allowed', 401);
+  }
+  const expectedSubject = machineGrant
+    ? `service:${claims.client_id}`
+    : state.admin.id;
+  if (claims.sub !== expectedSubject) {
+    throw new OAuthError('invalid_token', 'Token subject mismatch', 401);
+  }
   const client = state.clients[claims.client_id];
   if (!client) throw new OAuthError('invalid_token', 'Token client is unknown', 401);
   const scopes = new Set(String(claims.scope || '').split(' ').filter((s) => PERMISSION_SCOPES.includes(s) && client.scopes.includes(s)));
@@ -477,7 +487,7 @@ button{margin-top:16px;width:100%;padding:12px;font-size:16px;border:0;border-ra
     revocation_endpoint: endpoint('revoke'),
     response_types_supported: ['code'],
     response_modes_supported: ['query'],
-    grant_types_supported: ['authorization_code', 'refresh_token'],
+    grant_types_supported: ['authorization_code', 'refresh_token', 'client_credentials'],
     code_challenge_methods_supported: ['S256'],
     token_endpoint_auth_methods_supported: ['client_secret_basic'],
     revocation_endpoint_auth_methods_supported: ['client_secret_basic'],
@@ -661,7 +671,41 @@ ${error ? `<p class="err">${escapeHtml(error)}</p>` : ''}
       const grant = param(body, 'grant_type');
       let tokens;
 
-      if (grant === 'authorization_code') {
+      if (grant === 'client_credentials') {
+        if (client.id !== 'azauth') {
+          throw new OAuthError(
+            'unauthorized_client',
+            'Machine grant is not enabled for this client'
+          );
+        }
+
+        checkResource(body, resource);
+
+        const asked = param(body, 'scope') || SCOPE_READ;
+        const scopes = pickScopes(asked, client);
+
+        if (scopes.some((scope) => scope !== SCOPE_READ)) {
+          throw new OAuthError(
+            'invalid_scope',
+            'Machine access is restricted to knowledge:read'
+          );
+        }
+
+        tokens = {
+          access_token: mintAccessToken(state, {
+            issuer,
+            resource,
+            clientId: client.id,
+            scope: scopes.join(' '),
+            ttl: 900,
+            now: now(),
+            grantType: 'client_credentials',
+          }),
+          token_type: 'Bearer',
+          expires_in: 900,
+          scope: scopes.join(' '),
+        };
+      } else if (grant === 'authorization_code') {
         const code = param(body, 'code');
         const record = code ? codes.get(code) : undefined;
         if (code) codes.delete(code); // single use, whatever happens next
@@ -698,7 +742,7 @@ ${error ? `<p class="err">${escapeHtml(error)}</p>` : ''}
         store.mutate((draft) => { delete draft.refresh[hash]; }); // rotation
         tokens = issueTokens(client, scopes, record.resource);
       } else {
-        throw new OAuthError('unsupported_grant_type', 'Supported grants: authorization_code, refresh_token');
+        throw new OAuthError('unsupported_grant_type', 'Supported grants: authorization_code, refresh_token, client_credentials');
       }
       delete tokens.refresh_hash;
       noStore(res);

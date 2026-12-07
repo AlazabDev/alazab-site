@@ -1,20 +1,3 @@
-# Technical handover — production MCP stability
-
-Date: 2026-11-26
-
-Repository: AlazabDev/alazab-site
-Workstream: production process recovery and knowledge continuity.
-
-## Verified
-- Clean PM2 reset reduced observed load and CPU wait; historical restart logs were removed.
-- The original Daftra startup file is not tracked; the tracked source contains 305 operations rather than the established 301.
-- Repository review found a compatibility projection preserving the 301-operation scope, with a pinned source hash and full group/count validation.
-- Knowledge service code uses the existing OAuth transport and bounded access to public/az.
-
-## Resume
-- Review the repair branch, CI and runtime smoke tests before deploying.
-- Confirm the existing knowledge service and OAuth resource audience on the actual host.
-- Start services individually; confirm stability before saving PM2 state.
-- Do not infer deployment success from source changes alone.
-
-No credentials, client records or financial data are included here.
+# AzAuth OAuth verification — 2026-12-06
+Repository baseline: AlazabDev/az-auth main c4fdba050cb7f453f2672bbb8dcd77c3fc5f0627; prior repository review remains applicable.
+User-provided successful Management API output confirms oauth_server_enabled=true, dynamic registration=false, authorization_path=/oauth/consent. OIDC discovery returned authorization, token, userinfo and JWKS endpoints, authorization_code and refresh_token grants, S256 PKCE. JWKS publishes EC P-256 ES256 verification key. Actual ID token issuance/signature and full login flow not yet tested. Previous direct database review found two non-deleted OAuth clients (AzAuth and ChatGPT), one deleted client, two pending authorizations; five target applications not registered as OAuth clients at that time. Existing AzAuth consent UI matches configured path. Existing SDK uses raw session handoff and requires migration to native OAuth authorization code + S256 PKCE. Next verify site_url and actual consent redirect, client callbacks and RLS client isolation, pilot one app before rollout. Preserve current working clients and legacy integration until verified. No production or repository changes performed.

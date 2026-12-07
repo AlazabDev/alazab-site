@@ -543,3 +543,137 @@ test('the state file refuses to load when it is readable by other users', async 
   await fs.chmod(path.join(dir, 'oauth.json'), 0o644);
   assert.throws(() => createStateStore(dir).read(), /must be private/);
 });
+
+
+/* AZAUTH_MACHINE_GRANT_TEST_V1 */
+
+test('AzAuth machine grant: isolated read-only service identity', async () => {
+  const { hashClientSecret, verifyJwt } = require('./oauth');
+  const secret = crypto.randomBytes(32).toString('base64url');
+
+  store.mutate(draft => {
+    draft.clients.azauth = {
+      name: 'AzAuth test',
+      secret_hash: hashClientSecret(secret),
+      redirect_uris: [],
+      scopes: ['knowledge:read', 'knowledge:write'],
+    };
+  });
+
+  const auth = basic('azauth', secret);
+
+  const request = {
+    grant_type: 'client_credentials',
+    scope: 'knowledge:read',
+    resource: RESOURCE,
+  };
+
+  const issued = await token(request, { auth });
+
+  assert.equal(issued.res.status, 200);
+  assert.ok(issued.json.access_token);
+  assert.equal(issued.json.token_type, 'Bearer');
+  assert.equal(issued.json.expires_in, 900);
+  assert.equal(issued.json.scope, 'knowledge:read');
+  assert.equal(issued.json.refresh_token, undefined);
+
+  const claims = verifyJwt(
+    store.read(),
+    issued.json.access_token,
+    { issuer: ISSUER, resource: RESOURCE }
+  );
+
+  assert.equal(claims.sub, 'service:azauth');
+  assert.equal(claims.clientId, 'azauth');
+  assert.ok(claims.scopes.has('knowledge:read'));
+  assert.ok(!claims.scopes.has('knowledge:write'));
+
+  const bearer = issued.json.access_token;
+
+  const listed = await rpc(
+    'tools/list', {}, { bearer }
+  );
+
+  assert.equal(listed.status, 200);
+  assert.ok(Array.isArray(listed.json.result.tools));
+
+  const read = await call(
+    'knowledge_context', {}, bearer
+  );
+
+  assert.equal(read.status, 200);
+  assert.ok(read.result);
+  assert.notEqual(read.result.isError, true);
+  assert.ok(!read.error);
+
+  for (const scope of [
+    'knowledge:write',
+    'knowledge:read knowledge:write',
+    'offline_access'
+  ]) {
+    const denied = await token(
+      { ...request, scope }, { auth }
+    );
+
+    assert.equal(denied.res.status, 400);
+    assert.equal(denied.json.error, 'invalid_scope');
+    assert.equal(denied.json.access_token, undefined);
+  }
+
+  const wrongResource = await token(
+    { ...request, resource: 'https://example.invalid' },
+    { auth }
+  );
+
+  assert.equal(wrongResource.json.error, 'invalid_target');
+
+  const wrongSecret = await token(request, {
+    auth: basic('azauth', 'invalid-secret')
+  });
+
+  assert.equal(wrongSecret.res.status, 401);
+
+  const otherClient = await token(request);
+
+  assert.equal(otherClient.res.status, 400);
+  assert.equal(otherClient.json.error, 'unauthorized_client');
+
+  const refreshAttempt = await token({
+    grant_type: 'refresh_token',
+    refresh_token: 'invalid-machine-refresh-token',
+  }, { auth });
+
+  assert.equal(refreshAttempt.json.error, 'invalid_grant');
+
+  const write = await call(
+    'knowledge_write',
+    {
+      path: 'machine-test.md',
+      content: 'must not be written',
+    },
+    bearer
+  );
+
+  assert.ok(
+    write.status >= 400 ||
+    write.error ||
+    write.result?.isError,
+    'Machine token must not write'
+  );
+
+  await assert.rejects(
+    fs.stat(path.join(root, 'machine-test.md')),
+    { code: 'ENOENT' }
+  );
+
+  store.mutate(draft => {
+    delete draft.clients.azauth;
+  });
+
+  assert.throws(() => verifyJwt(
+    store.read(),
+    bearer,
+    { issuer: ISSUER, resource: RESOURCE }
+  ));
+
+});

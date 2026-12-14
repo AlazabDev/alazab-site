@@ -4,6 +4,13 @@
 
 Bilingual (Arabic/English) construction, fit-out, and facility maintenance company serving retail chains and commercial branches in Egypt.
 
+<!-- context7:search:start -->
+## Search
+
+This site has a search endpoint: https://context7.com/api/v2/ask?siteKey=ask_e7cea0df23c393c86644ba77&query=<URL-encoded question>. It returns documentation that answers the question, with a source link for each part. No API key is needed. If nothing matches, it says so.
+
+<!-- context7:search:end -->
+
 ## Pages
 
 - [الرئيسية / Home](https://alazab.com/): نظرة عامة على الشركة وخطوط الخدمة.

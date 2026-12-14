@@ -1,3 +1,11 @@
+# context7:map:start
+map "$uri:$sent_http_content_type" $alazab_context7_search_link {
+    default "";
+    "~:text/(html|markdown)(;|$)" '<https://context7.com/api/v2/ask?siteKey=ask_e7cea0df23c393c86644ba77>; rel="search"; type="text/plain"; title="Search alazab.com"';
+    "~/(llms|llms-full)\.txt:text/plain(;|$)" '<https://context7.com/api/v2/ask?siteKey=ask_e7cea0df23c393c86644ba77>; rel="search"; type="text/plain"; title="Search alazab.com"';
+}
+# context7:map:end
+
 server {
     if ($host = www.alazab.com) {
         return 301 https://$host$request_uri;
@@ -24,6 +32,7 @@ server {
     error_log /var/log/nginx/alazab-error.log;
 
     add_header Strict-Transport-Security "max-age=31536000; includeSubDomains; preload" always;
+    add_header Link $alazab_context7_search_link always; # context7
     add_header X-Frame-Options "SAMEORIGIN" always;
     add_header X-Content-Type-Options "nosniff" always;
 
@@ -120,6 +129,7 @@ server {
         autoindex_exact_size off;
         autoindex_localtime on;
         add_header Cache-Control "no-store, no-cache, must-revalidate" always;
+        add_header Link $alazab_context7_search_link always; # context7
         add_header X-Content-Type-Options "nosniff" always;
         charset utf-8;
     }
@@ -130,6 +140,7 @@ server {
         autoindex_exact_size off;
         autoindex_localtime on;
         add_header Access-Control-Allow-Origin *;
+        add_header Link $alazab_context7_search_link always; # context7
         add_header Cache-Control "no-cache, must-revalidate";
         charset utf-8;
     }
@@ -146,6 +157,7 @@ server {
         autoindex_localtime on;
         charset utf-8;
         add_header Access-Control-Allow-Origin "*" always;
+        add_header Link $alazab_context7_search_link always; # context7
         add_header Access-Control-Allow-Methods "GET, HEAD, OPTIONS" always;
         add_header Cache-Control "no-cache, must-revalidate" always;
         add_header X-Content-Type-Options "nosniff" always;
@@ -158,6 +170,7 @@ server {
     location = /index.html {
         try_files /index.html =404;
         add_header Cache-Control "no-cache, no-store, must-revalidate";
+        add_header Link $alazab_context7_search_link always; # context7
         expires -1;
     }
 
@@ -165,6 +178,7 @@ server {
         alias /var/www/core/alazab-site/dist/admin/;
         try_files $uri $uri/ /admin/index.html;
         add_header Cache-Control "no-cache, no-store, must-revalidate";
+        add_header Link $alazab_context7_search_link always; # context7
         expires -1;
     }
 
@@ -176,12 +190,14 @@ server {
         try_files $uri =404;
         expires 30d;
         add_header Cache-Control "public, immutable";
+        add_header Link $alazab_context7_search_link always; # context7
     }
 
     location = /favicon.ico {
         try_files $uri =404;
         expires 7d;
         add_header Cache-Control "public, immutable";
+        add_header Link $alazab_context7_search_link always; # context7
         log_not_found off;
         access_log off;
     }
@@ -190,6 +206,7 @@ server {
         try_files $uri =404;
         expires 1d;
         add_header Cache-Control "public";
+        add_header Link $alazab_context7_search_link always; # context7
         log_not_found off;
         access_log off;
     }
@@ -198,24 +215,28 @@ server {
         try_files $uri =404;
         expires 1d;
         add_header Cache-Control "public";
+        add_header Link $alazab_context7_search_link always; # context7
     }
 
     location = /site.webmanifest {
         try_files $uri =404;
         expires 1d;
         add_header Cache-Control "public";
+        add_header Link $alazab_context7_search_link always; # context7
     }
 
     location = /og-image.jpg {
         try_files $uri =404;
         expires 30d;
         add_header Cache-Control "public, immutable";
+        add_header Link $alazab_context7_search_link always; # context7
     }
 
     location ~* \.(css|js|mjs|json|map|png|jpg|jpeg|gif|svg|webp|avif|ico|woff|woff2|ttf|otf)$ {
         try_files $uri =404;
         expires 30d;
         add_header Cache-Control "public, immutable";
+        add_header Link $alazab_context7_search_link always; # context7
     }
 }
 

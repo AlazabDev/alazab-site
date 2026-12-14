@@ -1,8 +1,8 @@
 {
   "$schema": "https://context7.com/schema/docs7.json",
-  "name": "My docs",
+  "name": "ALAZAB Documentation",
   "colors": {
-    "primary": "#16A34A"
+    "primary": "#030957"
   },
   "navigation": {
     "groups": [

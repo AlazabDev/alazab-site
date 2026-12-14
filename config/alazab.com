@@ -1,8 +1,8 @@
 # context7:map:start
 map "$uri:$sent_http_content_type" $alazab_context7_search_link {
     default "";
-    "~:text/(html|markdown)(;|$)" '<https://context7.com/api/v2/ask?siteKey=ask_e7cea0df23c393c86644ba77>; rel="search"; type="text/plain"; title="Search alazab.com"';
-    "~/(llms|llms-full)\.txt:text/plain(;|$)" '<https://context7.com/api/v2/ask?siteKey=ask_e7cea0df23c393c86644ba77>; rel="search"; type="text/plain"; title="Search alazab.com"';
+    "~:text/(html|markdown)(;|$)" '<https://context7.com/api/v2/ask?siteKey=ask_f02eef2df46097b4e54c0e13>; rel="search"; type="text/plain"; title="Search alazab.com"';
+    "~/(llms|llms-full)\.txt:text/plain(;|$)" '<https://context7.com/api/v2/ask?siteKey=ask_f02eef2df46097b4e54c0e13>; rel="search"; type="text/plain"; title="Search alazab.com"';
 }
 # context7:map:end
 

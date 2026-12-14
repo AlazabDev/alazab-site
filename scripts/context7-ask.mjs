@@ -1,7 +1,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-export const CONTEXT7_ASK_ENDPOINT = "https://context7.com/api/v2/ask?siteKey=ask_e7cea0df23c393c86644ba77";
+export const CONTEXT7_ASK_ENDPOINT = "https://context7.com/api/v2/ask?siteKey=ask_f02eef2df46097b4e54c0e13";
 function render(endpoint) {
   const escape = s => s.replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;").replaceAll('"',"&quot;");
   const key = endpoint.match(/[?&]siteKey=([^&]+)/)?.[1];

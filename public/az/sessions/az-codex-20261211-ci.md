@@ -1,0 +1,2 @@
+# AZ Codex CI handover — 2026-12-11
+Develop commits 78d517c5 (three independent CI jobs) and 8cb72159 (Ollama regression contract alignment) pushed without history rewrite. First Actions run 48758068941 was queued when observed. Tests have not yet been certified passing. Next: inspect Actions logs, repair NestJS Supabase dependency and lockfile, verify Edge authentication, complete production validation. No production or database changes.

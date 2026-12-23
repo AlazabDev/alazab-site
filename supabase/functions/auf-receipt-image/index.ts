@@ -77,7 +77,12 @@ Deno.serve(async (req) => {
   const receiptNumber = Number(url.searchParams.get("receipt"));
   const wantsDownload = url.searchParams.get("download") === "1";
 
-  if (!Number.isInteger(receiptNumber) || receiptNumber < 1 || receiptNumber > 120) {
+  const first = Number(access.first_receipt_number);
+  const last = Number(access.last_receipt_number);
+  if (!Number.isInteger(first) || !Number.isInteger(last) || first < 1 || last < first) {
+    return json(req, { ok: false, error: "review_scope_missing" }, 403);
+  }
+  if (!Number.isInteger(receiptNumber) || receiptNumber < first || receiptNumber > last) {
     return json(req, { ok: false, error: "invalid_receipt_number" }, 400);
   }
 

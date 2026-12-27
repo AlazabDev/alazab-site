@@ -135,6 +135,7 @@ export default function ReceiptReviewExperience() {
   const [generalComment, setGeneralComment] = useState("");
   const [itemNotes, setItemNotes] = useState<Record<number, string>>({});
   const [noteSaving, setNoteSaving] = useState<Record<number, boolean>>({});
+  const [dirtyNotes, setDirtyNotes] = useState<Record<number, boolean>>({});
   const [saving, setSaving] = useState(false);
   const [editSaving, setEditSaving] = useState(false);
   const [secureImageUrl, setSecureImageUrl] = useState("");
@@ -222,7 +223,10 @@ export default function ReceiptReviewExperience() {
             p_session_token: sessionToken, p_receipt_number: currentReceiptNumber,
             p_line_no: line, p_comment: value.trim() || null,
           });
-          if (noteDrafts.current.get(line) === value) noteDrafts.current.delete(line);
+          if (noteDrafts.current.get(line) === value) {
+            noteDrafts.current.delete(line);
+            setDirtyNotes(state => ({ ...state, [line]: false }));
+          }
         } catch (error) {
           console.error(error);
           setFatalError(`تعذر حفظ ملاحظة البند ${line}. أعد المحاولة قبل الانتقال.`);
@@ -331,6 +335,7 @@ export default function ReceiptReviewExperience() {
     setItemNotes({});
     setExpandedNotes({});
     setNoteSaving({});
+    setDirtyNotes({});
     noteDrafts.current.clear();
     void (async () => {
       try {
@@ -427,6 +432,7 @@ export default function ReceiptReviewExperience() {
   const setNote = (lineNo: number, value: string) => {
     if (!notesReady || busy) return;
     noteDrafts.current.set(lineNo, value);
+    setDirtyNotes(state => ({ ...state, [lineNo]: true }));
     setItemNotes(currentNotes => ({ ...currentNotes, [lineNo]: value }));
     if (value.trim()) setSelectedResult("incorrect");
     window.clearTimeout(noteTimer.current);
@@ -750,7 +756,7 @@ export default function ReceiptReviewExperience() {
                   {item.excluded && <p className="rx-price-note">مستبعد من المستخلص</p>}
                   <div className="rx-item-actions">
                     <button className={note.trim()?"has-note":""} disabled={!notesReady || busy} aria-expanded={open} onClick={()=>setExpandedNotes(state=>({...state,[line]:!open}))}><MessageSquareText size={15}/>{note.trim()?"الملاحظة":"إضافة ملاحظة"}</button>
-                    {noteSaving[line] ? <small>جارٍ الحفظ…</small> : noteDrafts.current.has(line) ? <small className="rx-unsaved">لم تُحفظ بعد</small> : note.trim() ? <small className="rx-saved">محفوظة</small> : null}
+                    {noteSaving[line] ? <small>جارٍ الحفظ…</small> : dirtyNotes[line] ? <small className="rx-unsaved">لم تُحفظ بعد</small> : note.trim() ? <small className="rx-saved">محفوظة</small> : null}
                   </div>
                   {open && <label className="rx-note-field"><span className="sr-only">ملاحظة البند {line}</span><textarea rows={2} value={note} disabled={!notesReady || busy} onChange={e=>setNote(line,e.target.value)} onBlur={()=>void flushNotes()} placeholder="اكتب الاختلاف في هذا البند…"/></label>}
                   {isQ4 && !approved && !item.excluded && <details className="rx-edit rx-item-edit"><summary>تعديل البيانات والسعر</summary>

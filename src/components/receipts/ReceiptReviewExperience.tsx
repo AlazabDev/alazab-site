@@ -1,10 +1,14 @@
 import {
   AlertCircle,
-  Check,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Download,
+  Eye,
+  EyeOff,
+  ListFilter,
+  PanelLeft,
+  RotateCcw,
   FileSpreadsheet,
   FileText,
   Printer,
@@ -105,7 +109,11 @@ function mapReviews(entries: ReviewEntry[]) {
 
 export default function ReceiptReviewExperience() {
   const viewerRef = useRef<HTMLElement>(null);
-  const noteTimers = useRef<Record<number, number>>({});
+  const canvasRef = useRef<HTMLDivElement>(null);
+  const noteDrafts = useRef(new Map<number, string>());
+  const noteFlush = useRef<Promise<boolean> | null>(null);
+  const navigationLock = useRef(false);
+  const pan = useRef<{ x: number; y: number; left: number; top: number } | null>(null);
 
   const [loading, setLoading] = useState(true);
   const [fatalError, setFatalError] = useState("");
@@ -114,7 +122,9 @@ export default function ReceiptReviewExperience() {
   const [session, setSession] = useState<SessionSummary | null>(null);
   const [reviews, setReviews] = useState<Record<number, ReviewEntry>>({});
   const [currentIndex, setCurrentIndex] = useState(0);
-  const [jumpValue, setJumpValue] = useState("1");
+  const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState<"all" | "pending" | "correct" | "incorrect">("all");
+  const [mobileView, setMobileView] = useState<"document" | "review">("document");
   const [reviewerName, setReviewerName] = useState(() => window.localStorage.getItem(REVIEWER_KEY) || "");
   const [reviewerDraft, setReviewerDraft] = useState(() => window.localStorage.getItem(REVIEWER_KEY) || "");
   const [identityOpen, setIdentityOpen] = useState(false);
@@ -128,10 +138,18 @@ export default function ReceiptReviewExperience() {
   const [secureImageUrl, setSecureImageUrl] = useState("");
   const [imageError, setImageError] = useState(false);
   const [zoom, setZoom] = useState(1);
-  const [reviewZoom, setReviewZoom] = useState(1);
+  const [fit, setFit] = useState<"page" | "width">("page");
+  const [showStamp, setShowStamp] = useState(false);
+  const [imageRetry, setImageRetry] = useState(0);
+  const [imageSize, setImageSize] = useState({ width: 0, height: 0 });
+  const [canvasSize, setCanvasSize] = useState({ width: 0, height: 0 });
   const [rotation, setRotation] = useState(0);
   const [fullscreen, setFullscreen] = useState(false);
-  const [showOnlyErrors, setShowOnlyErrors] = useState(false);
+  const [notesLoadedFor, setNotesLoadedFor] = useState<number | null>(null);
+  const [notesRetry, setNotesRetry] = useState(0);
+  const [notesError, setNotesError] = useState(false);
+  const [expandedNotes, setExpandedNotes] = useState<Record<number, boolean>>({});
+  const [navigating, setNavigating] = useState(false);
   const [exporting, setExporting] = useState<"excel" | "pdf" | null>(null);
   const [successFlash, setSuccessFlash] = useState<number | null>(null);
 
@@ -145,12 +163,29 @@ export default function ReceiptReviewExperience() {
   const current = receipts[currentIndex] || null;
   const currentReceiptNumber = current?.receipt_number;
   const currentReview = current ? reviews[current.receipt_number] : undefined;
+  const notesReady = notesLoadedFor === currentReceiptNumber && currentReceiptNumber != null;
+  const busy = saving || editSaving || navigating;
+  const decisionDirty = selectedResult !== (currentReview?.result || null) || generalComment !== (currentReview?.error_comment || "");
   const hasItemNotes = useMemo(
     () => Object.values(itemNotes).some((value) => value.trim().length > 0),
     [itemNotes],
   );
   const progress = session && TOTAL ? Math.round((session.completed_count / TOTAL) * 100) : 0;
-  const remaining = session ? TOTAL - session.completed_count : TOTAL;
+  const remaining = session ? Math.max(0, TOTAL - session.completed_count) : TOTAL;
+  const visibleReceipts = useMemo(() => receipts.filter((receipt) => {
+    const review = reviews[receipt.receipt_number];
+    const status = review?.status === "completed" ? review.result : "pending";
+    const search = query.trim().toLocaleLowerCase();
+    return (filter === "all" || status === filter) &&
+      (!search || [receipt.receipt_code, receipt.receipt_number, receipt.branch, receipt.receipt_date].some(value => String(value).toLocaleLowerCase().includes(search)));
+  }), [receipts, reviews, filter, query]);
+  const rotated = rotation % 180 !== 0;
+  const baseWidth = rotated ? imageSize.height : imageSize.width;
+  const baseHeight = rotated ? imageSize.width : imageSize.height;
+  const fitScale = baseWidth && baseHeight && canvasSize.width && canvasSize.height
+    ? Math.min((canvasSize.width - 24) / baseWidth, fit === "page" ? (canvasSize.height - 24) / baseHeight : Infinity)
+    : 0;
+  const displayScale = Math.max(0.01, fitScale) * zoom;
 
   const rpc = useCallback(async (name: string, args: Record<string, unknown>) => {
     const { data, error } = await (supabase as any).rpc(name, args);
@@ -166,25 +201,67 @@ export default function ReceiptReviewExperience() {
     return payload;
   }, [rpc]);
 
-  const loadItemNotes = useCallback(async (token: string, receiptNumber: number) => {
-    const rows = (await rpc("auf_review_get_item_notes", {
-      p_session_token: token,
-      p_receipt_number: receiptNumber,
-    })) as ItemNote[];
-    const next: Record<number, string> = {};
-    (rows || []).forEach((row) => {
-      if (row?.line_no && row.comment) next[row.line_no] = row.comment;
-    });
-    setItemNotes(next);
-  }, [rpc]);
+  // Persist item notes before changing receipt or committing a decision. Serialize writes
+  // so a slower earlier request cannot overwrite the reviewer's latest text.
+  const flushNotes = useCallback(async () => {
+    if (noteFlush.current) return noteFlush.current;
+    if (!currentReceiptNumber || !sessionToken) return false;
+    if (!noteDrafts.current.size) return true;
+    const task = (async () => {
+      while (noteDrafts.current.size) {
+        const entry = noteDrafts.current.entries().next().value;
+        if (!entry) break;
+        const [line, value] = entry;
+        setNoteSaving(state => ({ ...state, [line]: true }));
+        try {
+          await rpc("auf_review_set_item_note", {
+            p_session_token: sessionToken, p_receipt_number: currentReceiptNumber,
+            p_line_no: line, p_comment: value.trim() || null,
+          });
+          if (noteDrafts.current.get(line) === value) noteDrafts.current.delete(line);
+        } catch (error) {
+          console.error(error);
+          setFatalError(`تعذر حفظ ملاحظة البند ${line}. أعد المحاولة قبل الانتقال.`);
+          return false;
+        } finally {
+          setNoteSaving(state => ({ ...state, [line]: false }));
+        }
+      }
+      return true;
+    })();
+    noteFlush.current = task;
+    try { return await task; }
+    finally { if (noteFlush.current === task) noteFlush.current = null; }
+  }, [currentReceiptNumber, rpc, sessionToken]);
+
+  const navigateTo = useCallback(async (index: number) => {
+    if (index < 0 || index >= receipts.length || index === currentIndex || busy || navigationLock.current) return;
+    if (decisionDirty && !window.confirm("قرار المراجعة لم يُحفظ بعد. هل تريد الانتقال دون حفظ القرار؟")) return;
+    navigationLock.current = true;
+    setNavigating(true);
+    try {
+      if (!(await flushNotes())) return;
+      setCurrentIndex(index);
+      setMobileView("document");
+      setFatalError("");
+    } finally {
+      navigationLock.current = false;
+      setNavigating(false);
+    }
+  }, [busy, currentIndex, decisionDirty, flushNotes, receipts.length]);
 
   const goToNumber = useCallback((number: number) => {
-    const index = receipts.findIndex((receipt) => receipt.receipt_number === number);
-    if (index >= 0) setCurrentIndex(index);
-  }, [receipts]);
+    const index = receipts.findIndex(receipt => receipt.receipt_number === number);
+    if (index >= 0) void navigateTo(index);
+  }, [navigateTo, receipts]);
 
-  const goNext = useCallback(() => setCurrentIndex((index) => Math.min(receipts.length - 1, index + 1)), [receipts.length]);
-  const goPrevious = useCallback(() => setCurrentIndex((index) => Math.max(0, index - 1)), []);
+  const goNext = useCallback(() => void navigateTo(currentIndex + 1), [currentIndex, navigateTo]);
+  const goPrevious = useCallback(() => void navigateTo(currentIndex - 1), [currentIndex, navigateTo]);
+  const goPending = () => {
+    const ordered = [...receipts.slice(currentIndex + 1), ...receipts.slice(0, currentIndex)];
+    const next = ordered.find(receipt => reviews[receipt.receipt_number]?.status !== "completed");
+    if (next) goToNumber(next.receipt_number);
+  };
 
   useEffect(() => {
     let active = true;
@@ -202,14 +279,15 @@ export default function ReceiptReviewExperience() {
         if (!Array.isArray(rows) || !rows.length) throw new Error('receipts_empty');
         setReceipts(rows);
 
+        const initialName = window.localStorage.getItem(REVIEWER_KEY)?.trim() || "";
         await rpc("auf_review_bootstrap", {
           p_session_token: token,
-          p_reviewer_name: reviewerName.trim() || null,
+          p_reviewer_name: initialName || null,
         });
         const state = await loadState(token);
         if (!active) return;
         setSessionToken(token);
-        const resolvedReviewer = state.session.reviewer_name?.trim() || reviewerName.trim();
+        const resolvedReviewer = state.session.reviewer_name?.trim() || initialName;
         if (resolvedReviewer) {
           setReviewerName(resolvedReviewer);
           setReviewerDraft(resolvedReviewer);
@@ -227,22 +305,64 @@ export default function ReceiptReviewExperience() {
       }
     })();
     return () => { active = false; };
-  }, [loadState, reviewerName, rpc]);
+  }, [loadState, rpc]);
 
   useEffect(() => {
     if (currentReceiptNumber == null || !sessionToken) return;
-    setJumpValue(String(currentReceiptNumber));
-    setZoom(1);
-    setRotation(0);
     setSelectedResult(currentReview?.result || null);
     setGeneralComment(currentReview?.error_comment || "");
+    // Only explicit navigation or a successful decision can change the receipt.
+  }, [currentReceiptNumber, currentReview?.result, currentReview?.error_comment, sessionToken]);
+
+  useEffect(() => {
+    if (currentReceiptNumber == null || !sessionToken) return;
+    let active = true;
+    setZoom(1);
+    setRotation(0);
+    setNotesLoadedFor(null);
+    setNotesError(false);
     setItemNotes({});
-    void loadItemNotes(sessionToken, currentReceiptNumber);
+    setExpandedNotes({});
+    setNoteSaving({});
+    noteDrafts.current.clear();
+    void (async () => {
+      try {
+        const rows = await rpc("auf_review_get_item_notes", {
+          p_session_token: sessionToken, p_receipt_number: currentReceiptNumber,
+        }) as ItemNote[];
+        if (!active) return;
+        const next: Record<number, string> = {};
+        for (const row of rows || []) if (row.line_no && row.comment) next[row.line_no] = row.comment;
+        setItemNotes(next);
+        setNotesLoadedFor(currentReceiptNumber);
+      } catch (error) {
+        console.error(error);
+        if (active) setNotesError(true);
+      }
+    })();
     void rpc("auf_review_touch", {
-      p_session_token: sessionToken,
-      p_receipt_number: currentReceiptNumber,
+      p_session_token: sessionToken, p_receipt_number: currentReceiptNumber,
     }).catch(console.error);
-  }, [currentReceiptNumber, currentReview?.result, currentReview?.error_comment, loadItemNotes, rpc, sessionToken]);
+    return () => { active = false; };
+  }, [currentReceiptNumber, notesRetry, rpc, sessionToken]);
+
+  useEffect(() => {
+    const element = canvasRef.current;
+    if (!element) return;
+    const measure = () => setCanvasSize({ width: element.clientWidth, height: element.clientHeight });
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [loading, mobileView]);
+
+  useEffect(() => {
+    const preventLoss = (event: BeforeUnloadEvent) => {
+      if (decisionDirty || noteDrafts.current.size) { event.preventDefault(); event.returnValue = ""; }
+    };
+    window.addEventListener("beforeunload", preventLoss);
+    return () => window.removeEventListener("beforeunload", preventLoss);
+  }, [decisionDirty]);
 
   useEffect(() => {
     if (currentReceiptNumber == null || !sessionToken) return;
@@ -251,6 +371,7 @@ export default function ReceiptReviewExperience() {
     let objectUrl = "";
     setImageError(false);
     setSecureImageUrl("");
+    setImageSize({ width: 0, height: 0 });
     void (async () => {
       try {
         const response = await fetch(`${IMAGE_ENDPOINT}?receipt=${currentReceiptNumber}`, {
@@ -274,7 +395,7 @@ export default function ReceiptReviewExperience() {
       controller.abort();
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [currentReceiptNumber, sessionToken]);
+  }, [currentReceiptNumber, sessionToken, imageRetry]);
 
   useEffect(() => {
     const onFullscreen = () => setFullscreen(Boolean(document.fullscreenElement));
@@ -284,35 +405,23 @@ export default function ReceiptReviewExperience() {
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if ((event.target as HTMLElement)?.matches("input,textarea")) return;
+      if (identityOpen || busy || !notesReady || (event.target as HTMLElement)?.closest("input,textarea,select,button,[contenteditable=true]")) return;
       if (event.key === "ArrowLeft") { event.preventDefault(); goNext(); }
       else if (event.key === "ArrowRight") { event.preventDefault(); goPrevious(); }
       else if (event.key === "1" && !hasItemNotes) { event.preventDefault(); setSelectedResult("correct"); setGeneralComment(""); }
       else if (event.key === "2") { event.preventDefault(); setSelectedResult("incorrect"); }
-      else if (event.key === "+" || event.key === "=") setZoom((value) => Math.min(3, value + 0.2));
-      else if (event.key === "-") setZoom((value) => Math.max(0.6, value - 0.2));
+      else if (event.key === "+" || event.key === "=") { event.preventDefault(); setZoom(value => Math.min(4, value + 0.25)); }
+      else if (event.key === "-") { event.preventDefault(); setZoom(value => Math.max(0.5, value - 0.25)); }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [goNext, goPrevious, hasItemNotes]);
+  }, [busy, goNext, goPrevious, hasItemNotes, identityOpen, notesReady]);
 
   const setNote = (lineNo: number, value: string) => {
-    setItemNotes((currentNotes) => ({ ...currentNotes, [lineNo]: value }));
+    if (!notesReady || busy) return;
+    noteDrafts.current.set(lineNo, value);
+    setItemNotes(currentNotes => ({ ...currentNotes, [lineNo]: value }));
     if (value.trim()) setSelectedResult("incorrect");
-    window.clearTimeout(noteTimers.current[lineNo]);
-    noteTimers.current[lineNo] = window.setTimeout(() => {
-      if (!current || !sessionToken) return;
-      setNoteSaving((state) => ({ ...state, [lineNo]: true }));
-      void rpc("auf_review_set_item_note", {
-        p_session_token: sessionToken,
-        p_receipt_number: current.receipt_number,
-        p_line_no: lineNo,
-        p_comment: value.trim() || null,
-      }).catch((error) => {
-        console.error(error);
-        setFatalError(`تعذر حفظ ملاحظة البند ${lineNo}.`);
-      }).finally(() => setNoteSaving((state) => ({ ...state, [lineNo]: false })));
-    }, 600);
   };
 
   const saveReviewerIdentity = async () => {
@@ -338,7 +447,7 @@ export default function ReceiptReviewExperience() {
   };
 
   const saveAndNext = async () => {
-    if (!current || !sessionToken || !selectedResult || saving || editSaving) return;
+    if (!current || !sessionToken || !selectedResult || busy || !notesReady || navigationLock.current) return;
     if (selectedResult === "correct" && hasItemNotes) {
       setFatalError("يوجد تعليق على بند؛ لذلك لا يمكن اعتماد الإذن كصحيح قبل إزالة الملاحظة.");
       return;
@@ -355,6 +464,7 @@ export default function ReceiptReviewExperience() {
     setSaving(true);
     setFatalError("");
     try {
+      if (!(await flushNotes())) return;
       const result = await rpc("auf_review_save", {
         p_session_token: sessionToken,
         p_receipt_number: current.receipt_number,
@@ -365,7 +475,8 @@ export default function ReceiptReviewExperience() {
       setSuccessFlash(current.receipt_number);
       window.setTimeout(() => setSuccessFlash(null), 700);
       if (!result.is_complete && state.session.status !== "completed") {
-        window.setTimeout(() => goToNumber(result.next_receipt_number), 220);
+        const nextIndex = receipts.findIndex(receipt => receipt.receipt_number === result.next_receipt_number);
+        if (nextIndex >= 0) { setCurrentIndex(nextIndex); setMobileView("document"); }
       }
     } catch (error) {
       console.error(error);
@@ -377,7 +488,7 @@ export default function ReceiptReviewExperience() {
 
   const saveReceiptEdit = async (event: FormEvent<HTMLFormElement>, line?: number) => {
     event.preventDefault();
-    if (!isQ4 || !current || !sessionToken || editSaving || saving) return;
+    if (!isQ4 || !current || !sessionToken || busy || !notesReady || navigationLock.current) return;
     const form = event.currentTarget;
     const values = new FormData(form);
     const args: Record<string, unknown> = {
@@ -407,16 +518,12 @@ export default function ReceiptReviewExperience() {
     }
   };
 
-  const submitJump = (event: FormEvent) => {
-    event.preventDefault();
-    const number = Number(jumpValue);
-    if (Number.isInteger(number) && receipts.some(receipt => receipt.receipt_number === number)) goToNumber(number);
-  };
-
   const toggleFullscreen = async () => {
     if (!viewerRef.current) return;
-    if (document.fullscreenElement) await document.exitFullscreen();
-    else await viewerRef.current.requestFullscreen();
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen();
+      else await viewerRef.current.requestFullscreen();
+    } catch { setFatalError("تعذر تشغيل وضع ملء الشاشة في هذا المتصفح."); }
   };
 
   const printCurrentReceipt = () => {
@@ -515,22 +622,17 @@ export default function ReceiptReviewExperience() {
     finally { setExporting(null); }
   };
 
-  const visibleNumbers = useMemo(() => {
-    if (!showOnlyErrors) return receipts.map((row) => row.receipt_number);
-    return receipts.filter((row) => reviews[row.receipt_number]?.result === "incorrect").map((row) => row.receipt_number);
-  }, [receipts, reviews, showOnlyErrors]);
-
   if (loading) return <div className="rx-center">جارٍ تجهيز تجربة المراجعة…</div>;
   if (fatalError && !receipts.length) return <div className="rx-center rx-error">{fatalError}</div>;
-  if (!current || !session) return null;
+  if (!current || !session) return <div className="rx-center rx-error">{fatalError || "تعذر استعادة جلسة المراجعة."}</div>;
 
   const completed = currentReview?.status === "completed";
   const approved = completed && currentReview?.result === "correct";
   const incorrect = completed && currentReview?.result === "incorrect";
-  const visualResult = selectedResult ?? currentReview?.result ?? null;
-  const statusStamp = visualResult === "correct"
+  const savedResult = completed ? currentReview?.result : null;
+  const statusStamp = savedResult === "correct"
     ? { src: "/approved.png", alt: "approved", state: "approved" }
-    : visualResult === "incorrect"
+    : savedResult === "incorrect"
       ? { src: "/not-approved.png", alt: "not-approved", state: "not-approved" }
       : { src: "/under-review.png", alt: "under-review", state: "under-review" };
 
@@ -538,95 +640,138 @@ export default function ReceiptReviewExperience() {
     <section className="rx-workspace" ref={viewerRef} dir="rtl">
       <header className="rx-topbar">
         <div className="rx-title">
-          <div className="rx-brandline"><span>UberFix</span><i>•</i><span>Alazab</span><button type="button" className="rx-reviewer-chip" onClick={()=>setIdentityOpen(true)}><UserRound size={13}/>{session.reviewer_name || reviewerName || "تحديد المراجع"}</button></div>
-          <h1>{isQ4 ? "اعتماد مستخلص صيانة أبو عوف — Q4 2026" : "مراجعة أذون استلام الصيانة"}</h1>
-          <div className="rx-titlemeta">
-            <span className={visualResult === "correct" ? "ok" : visualResult === "incorrect" ? "bad" : "pending"}>
-              {visualResult === "correct" ? "معتمد" : visualResult === "incorrect" ? "غير معتمد" : "قيد المراجعة"}
-            </span>
-            <small>{current.branch} — {current.receipt_code}</small>
-          </div>
+          <div className="rx-brandline"><span>ALAZAB</span><i>•</i><span>UberFix</span></div>
+          <h1>{isQ4 ? "مستخلص أبو عوف — Q4 2026" : "مراجعة أذون الصيانة"}</h1>
         </div>
-        <div className="rx-progress">
-          <div className="rx-progress-head"><b>{session.completed_count} من {TOTAL}</b><span>{progress}% مكتمل</span></div>
+        <div className="rx-progress" aria-label="تقدم المراجعة">
+          <div className="rx-progress-head"><b>{session.status === "completed" ? "اكتملت المراجعة" : `${session.completed_count} من ${TOTAL} تمت مراجعتها`}</b><span>{progress}%</span></div>
           <i><em style={{ width: `${progress}%` }} /></i>
           <small><span className="ok">✓ {session.correct_count} معتمد</span><span className="bad">× {session.incorrect_count} غير معتمد</span><span>{remaining} متبقي</span></small>
         </div>
-        <div className="rx-actions">
-          <form onSubmit={submitJump}><Search size={16}/><input value={jumpValue} onChange={(e)=>setJumpValue(e.target.value)} inputMode="numeric"/><button>انتقال</button></form>
-          <button className="excel" onClick={exportExcel} disabled={exporting !== null}><FileSpreadsheet size={17}/>{exporting === "excel" ? "جارٍ الإنشاء" : "Excel"}</button>
-          <button className="pdf" onClick={exportPdf} disabled={exporting !== null}><FileText size={17}/>{exporting === "pdf" ? "جارٍ التجهيز" : "PDF"}</button>
-          <button className="pdf" type="button" onClick={printCurrentReceipt} title="طباعة الإذن أو حفظه PDF" disabled={!secureImageUrl}><Printer size={17}/>طباعة الإذن</button>
-          <button className="pdf" type="button" onClick={()=>void printAllOriginalReceipts()} title={`طباعة ${TOTAL} إذنًا وحفظها كملف PDF`}><Printer size={17}/>طباعة {TOTAL} إذنًا</button>
+        <div className="rx-header-actions">
+          <button type="button" className="rx-reviewer-chip" title="تغيير اسم المراجع" onClick={()=>setIdentityOpen(true)}><UserRound size={16}/>{session.reviewer_name || reviewerName || "تحديد المراجع"}</button>
+          <details className="rx-export-menu">
+            <summary><Download size={17}/> التقارير</summary>
+            <div>
+              <button onClick={exportExcel} disabled={exporting !== null}><FileSpreadsheet size={17}/>{exporting === "excel" ? "جارٍ الإنشاء…" : "تصدير Excel"}</button>
+              <button onClick={exportPdf} disabled={exporting !== null}><FileText size={17}/>{exporting === "pdf" ? "جارٍ التجهيز…" : "تقرير PDF"}</button>
+              <button onClick={printCurrentReceipt} disabled={!secureImageUrl}><Printer size={17}/>طباعة الإذن الحالي</button>
+              <button onClick={()=>void printAllOriginalReceipts()}><Printer size={17}/>طباعة جميع الأذون ({TOTAL})</button>
+            </div>
+          </details>
         </div>
+        {isQ4 && <div className="rx-closing"><span><b>{TOTAL}</b> إذنًا</span><span><b>{closingTotals.items}</b> بندًا</span><span>قبل الضريبة <b>{fmt(closingTotals.subtotal)} ج.م</b></span><span>الصافي <b>{fmt(closingTotals.net)} ج.م</b></span></div>}
       </header>
 
-      {isQ4 && (
-        <div className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2 border-b border-slate-200 bg-white px-4 py-2 text-xs text-[#030957]">
-          <span><b>{TOTAL}</b> إذنًا</span>
-          <span><b>{closingTotals.items}</b> بندًا</span>
-          <span>قبل الضريبة: <b>{fmt(closingTotals.subtotal)} ج.م</b></span>
-          <span>صافي المستخلص: <b>{fmt(closingTotals.net)} ج.م</b></span>
+      <nav className="rx-navigation" aria-label="التنقل بين الأذون">
+        <div className="rx-nav-arrows">
+          <button onClick={goPrevious} disabled={busy || currentIndex===0} aria-label="الإذن السابق" title="السابق"><ChevronRight size={19}/></button>
+          <span>{currentIndex+1} / {TOTAL}</span>
+          <button onClick={goNext} disabled={busy || currentIndex===TOTAL-1} aria-label="الإذن التالي" title="التالي"><ChevronLeft size={19}/></button>
         </div>
-      )}
-      <nav className="rx-strip">
-        {visibleNumbers.map((number) => {
-          const entry = reviews[number];
-          const cls = entry?.result === "correct" ? "ok" : entry?.result === "incorrect" ? "bad" : entry?.status === "in_progress" ? "doing" : "";
-          return <button key={number} className={`${cls} ${number === current.receipt_number ? "active" : ""}`} onClick={()=>goToNumber(number)}>{entry?.result === "correct" ? <Check size={12}/> : entry?.result === "incorrect" ? <X size={12}/> : null}{String(number).padStart(3,"0")}</button>;
-        })}
+        <label className="rx-search"><Search size={17}/><input aria-label="بحث في الأذون" value={query} onChange={e=>setQuery(e.target.value)} placeholder="رقم الإذن، الفرع، التاريخ…"/>{query && <button type="button" aria-label="مسح البحث" onClick={()=>setQuery("")}><X size={15}/></button>}</label>
+        <label className="rx-filter"><ListFilter size={17}/><select aria-label="فلترة حالة المراجعة" value={filter} onChange={e=>setFilter(e.target.value as typeof filter)}><option value="all">كل الحالات</option><option value="pending">غير مراجع</option><option value="correct">معتمد</option><option value="incorrect">غير معتمد</option></select></label>
+        <select className="rx-receipt-select" aria-label="اختيار الإذن" disabled={busy || !visibleReceipts.length} value={visibleReceipts.some(row=>row.receipt_number===current.receipt_number)?current.receipt_number:""} onChange={e=>goToNumber(Number(e.target.value))}>
+          {(!visibleReceipts.some(row=>row.receipt_number===current.receipt_number)) && <option value="">{visibleReceipts.length ? `اختر من ${visibleReceipts.length} إذنًا` : "لا توجد نتائج"}</option>}
+          {visibleReceipts.map(row=><option key={row.receipt_number} value={row.receipt_number}>{reviews[row.receipt_number]?.status==="completed" ? reviews[row.receipt_number]?.result==="correct"?"✓ ":"× ":"○ "}{row.receipt_code} — {row.branch}</option>)}
+        </select>
+        <button className="rx-next-pending" onClick={goPending} disabled={busy || !receipts.some(row=>row.receipt_number!==current.receipt_number && reviews[row.receipt_number]?.status!=="completed")}>التالي غير المراجع <ChevronLeft size={16}/></button>
       </nav>
 
+      <div className="rx-mobile-tabs" aria-label="أجزاء الإذن">
+        <button className={mobileView==="document"?"active":""} onClick={()=>setMobileView("document")}><FileText size={17}/> المستند الأصلي</button>
+        <button className={mobileView==="review"?"active":""} onClick={()=>setMobileView("review")}><PanelLeft size={17}/> البنود والقرار</button>
+      </div>
+
       <main className="rx-main">
-        <section className="rx-document">
+        <section className={`rx-document ${mobileView==="document"?"rx-mobile-active":""}`}>
           <div className="rx-docbar">
-            <div><b>{current.receipt_code}</b><span>{current.branch} — {current.receipt_date}</span></div>
+            <div className="rx-document-heading"><b>{current.receipt_code}</b><span>{current.branch} — {current.receipt_date}</span></div>
             <div className="rx-tools">
-              <button onClick={()=>setZoom((z)=>Math.max(0.6,z-0.2))}><ZoomOut size={18}/></button>
-              <button className="zoom" onClick={()=>setZoom(1)}>{Math.round(zoom*100)}%</button>
-              <button onClick={()=>setZoom((z)=>Math.min(3,z+0.2))}><ZoomIn size={18}/></button>
-              <button onClick={()=>setRotation((r)=>(r+90)%360)}><RotateCw size={18}/></button>
-              <button onClick={toggleFullscreen}><Maximize2 size={18}/></button>
+              <button title="ملاءمة الصفحة" aria-label="ملاءمة الصفحة" className={fit==="page"?"active":""} onClick={()=>{setFit("page");setZoom(1);}}>صفحة</button>
+              <button title="ملاءمة العرض" aria-label="ملاءمة العرض" className={fit==="width"?"active":""} onClick={()=>{setFit("width");setZoom(1);}}>عرض</button>
+              <button title="تصغير" aria-label="تصغير" onClick={()=>setZoom(z=>Math.max(.5,z-.25))}><ZoomOut size={18}/></button>
+              <button className="zoom" title="إعادة ضبط التكبير" onClick={()=>setZoom(1)}>{Math.round(zoom*100)}%</button>
+              <button title="تكبير" aria-label="تكبير" onClick={()=>setZoom(z=>Math.min(4,z+.25))}><ZoomIn size={18}/></button>
+              <button title="تدوير" aria-label="تدوير" onClick={()=>setRotation(r=>(r+90)%360)}><RotateCw size={18}/></button>
+              <button title="إعادة ضبط" aria-label="إعادة ضبط" onClick={()=>{setFit("page");setZoom(1);setRotation(0);}}><RotateCcw size={17}/></button>
+              <button title={showStamp?"إخفاء الختم":"إظهار ختم الحالة المحفوظة"} aria-label={showStamp?"إخفاء الختم":"إظهار ختم الحالة المحفوظة"} aria-pressed={showStamp} onClick={()=>setShowStamp(v=>!v)}>{showStamp?<EyeOff size={18}/>:<Eye size={18}/>}</button>
+              <button title={fullscreen?"الخروج من ملء الشاشة":"ملء الشاشة"} aria-label={fullscreen?"الخروج من ملء الشاشة":"ملء الشاشة"} onClick={toggleFullscreen}><Maximize2 size={18}/></button>
             </div>
           </div>
-          <div className="rx-canvas">
-            {imageError ? <div className="rx-image-error"><AlertCircle/><span>تعذر تحميل صورة الإذن</span></div> : secureImageUrl ? <div className="rx-image-stage"><div className="rx-document-sheet" style={{ transform:`scale(${zoom}) rotate(${rotation}deg)` }}><img className="rx-image" src={secureImageUrl} alt={current.receipt_code}/><img key={statusStamp.state} className={`rx-status-stamp ${statusStamp.state}`} src={statusStamp.src} alt={statusStamp.alt}/></div></div> : <div className="rx-loader">جارٍ تحميل الإذن…</div>}
+          <div className={`rx-canvas ${secureImageUrl && (zoom>1 || fit==="width")?"rx-pannable":""}`} ref={canvasRef}
+            onPointerDown={e=>{if(e.pointerType!=="mouse" || e.button!==0 || !secureImageUrl) return; const el=e.currentTarget; if(el.scrollWidth<=el.clientWidth && el.scrollHeight<=el.clientHeight) return; pan.current={x:e.clientX,y:e.clientY,left:el.scrollLeft,top:el.scrollTop};el.setPointerCapture(e.pointerId);}}
+            onPointerMove={e=>{if(!pan.current) return; e.currentTarget.scrollLeft=pan.current.left-(e.clientX-pan.current.x);e.currentTarget.scrollTop=pan.current.top-(e.clientY-pan.current.y);}}
+            onPointerUp={()=>{pan.current=null;}} onPointerCancel={()=>{pan.current=null;}} onLostPointerCapture={()=>{pan.current=null;}}>
+            {imageError ? <div className="rx-image-error"><AlertCircle/><span>تعذر تحميل صورة الإذن</span><button onClick={()=>setImageRetry(n=>n+1)}>إعادة تحميل الصورة</button></div> :
+              secureImageUrl ? <div className="rx-image-stage">
+                <div className="rx-document-sheet" style={imageSize.width ? {width:baseWidth*displayScale,height:baseHeight*displayScale}:undefined}>
+                  <div className="rx-sheet-inner" style={imageSize.width ? {width:imageSize.width*displayScale,height:imageSize.height*displayScale,transform:`translate(-50%,-50%) rotate(${rotation}deg)`}:undefined}>
+                    <img className="rx-image" draggable={false} src={secureImageUrl} alt={`صورة ${current.receipt_code}`} onLoad={e=>setImageSize({width:e.currentTarget.naturalWidth,height:e.currentTarget.naturalHeight})} onError={()=>setImageError(true)}/>
+                    {showStamp && imageSize.width>0 && <img className={`rx-status-stamp ${statusStamp.state}`} src={statusStamp.src} alt={statusStamp.alt} draggable={false}/>}
+                  </div>
+                </div>
+              </div> : <div className="rx-loader">جارٍ تحميل صورة الإذن…</div>}
           </div>
-          <div className="rx-nav"><button onClick={goPrevious} disabled={currentIndex===0}><ChevronRight size={18}/>السابق</button><b>{current.receipt_code} ({currentIndex+1} من {TOTAL})</b><button onClick={goNext} disabled={currentIndex===receipts.length-1}>التالي<ChevronLeft size={18}/></button></div>
+          <div className="rx-doc-footer"><b>{current.receipt_code}</b><button className="rx-mobile-open-review" onClick={()=>setMobileView("review")}>البنود والقرار <ChevronLeft size={16}/></button><span className="rx-desktop-hint">← → للتنقل · + − للتكبير</span></div>
         </section>
 
-        <aside className="rx-review">
-          <div className="rx-review-scale-controls" aria-label="حجم لوحة المراجعة">
-            <span>حجم المراجعة</span>
-            <button type="button" onClick={()=>setReviewZoom(z=>Math.max(.8,Math.round((z-.1)*10)/10))} aria-label="تصغير جزء المراجعة"><ZoomOut size={15}/></button>
-            <button type="button" onClick={()=>setReviewZoom(1)}>{Math.round(reviewZoom*100)}%</button>
-            <button type="button" onClick={()=>setReviewZoom(z=>Math.min(1.4,Math.round((z+.1)*10)/10))} aria-label="تكبير جزء المراجعة"><ZoomIn size={15}/></button>
-          </div>
-          <div className="rx-review-scaled" style={{zoom:reviewZoom}}>
+        <aside className={`rx-review ${mobileView==="review"?"rx-mobile-active":""}`}>
           <section className="rx-data">
-            <div className="rx-card-head"><div><span>بيانات الإذن</span><b>{current.receipt_code}</b></div><button className={showOnlyErrors ? "active" : ""} onClick={()=>setShowOnlyErrors((v)=>!v)}><AlertCircle size={14}/>الأخطاء فقط</button></div>
-            <div className="rx-facts"><div><span>الفرع</span><b>{current.branch}</b></div><div><span>التاريخ</span><b>{current.receipt_date}</b></div><div><span>البنود</span><b>{current.items_count}</b></div><div><span>الكمية</span><b>{fmt(current.total_quantity)}</b></div></div>
-            {isQ4 && !approved && <details key={current.receipt_code} className="mx-3 mb-3 rounded-lg border border-slate-200 p-2 text-xs">
-              <summary className="cursor-pointer font-bold text-[#030957]">تعديل الفرع والتاريخ</summary>
-              <form className="mt-2 grid gap-2" onSubmit={(e)=>void saveReceiptEdit(e)}>
-                <span>الفرع</span><input className="rounded border p-2" name="branch" defaultValue={current.branch} required maxLength={200}/>
-                <span>التاريخ</span><input className="rounded border p-2" name="receipt_date" type="date" defaultValue={current.receipt_date} required min="2026-01-01" max="2026-12-31"/>
-                <button type="submit" className="rounded bg-[#030957] p-2 text-white" disabled={editSaving||saving}>حفظ بيانات الإذن</button>
+            <div className="rx-card-head"><div><span>بيانات الإذن</span><b>{current.branch}</b></div><strong className={approved?"ok":incorrect?"bad":"pending"}>{approved?"✓ معتمد":incorrect?"× غير معتمد":"قيد المراجعة"}</strong></div>
+            <div className="rx-facts"><div><span>رقم الإذن</span><b>{current.receipt_code}</b></div><div><span>التاريخ</span><b>{current.receipt_date}</b></div><div><span>عدد البنود</span><b>{current.items_count}</b></div><div><span>إجمالي الأعمال</span><b>{fmt(current.subtotal)} ج.م</b></div></div>
+            {isQ4 && !approved && <details key={current.receipt_code} className="rx-edit">
+              <summary>تعديل الفرع والتاريخ</summary>
+              <form className="mt-2 grid gap-2" onSubmit={e=>void saveReceiptEdit(e)}>
+                <label>الفرع<input className="rounded border p-2" name="branch" defaultValue={current.branch} required maxLength={200}/></label>
+                <label>التاريخ<input className="rounded border p-2" name="receipt_date" type="date" defaultValue={current.receipt_date} required min="2026-01-01" max="2026-12-31"/></label>
+                <button type="submit" className="rounded bg-[#030957] p-2 text-white" disabled={busy || !notesReady}>حفظ بيانات الإذن</button>
               </form>
-            </details>}<div className="rx-items"><h3>بنود الصيانة <small>اكتب الملاحظة على نفس البند</small></h3>{current.items.map((item,index)=>{const line=item.line_no||index+1;const note=itemNotes[line]||"";return <article key={line} className={note.trim()?"has-note":""}><div className="rx-item-row"><i>{line}</i><div><b>{item.description||"—"}</b><span>{item.unit||"—"} × {fmt(item.quantity)} × {fmt(item.unit_price)}</span></div><strong>{fmt(item.total)}</strong></div>{isQ4 && item.pricing_note && <p className="my-1 text-xs text-slate-600">{item.pricing_note}</p>}{isQ4 && !approved && !item.excluded && <details key={current.receipt_code+"-"+line} className="mt-2 rounded border border-slate-200 p-2 text-xs"><summary className="cursor-pointer font-bold text-[#030957]">تعديل البند</summary><form className="mt-2 grid gap-2" onSubmit={e=>void saveReceiptEdit(e,line)}><span>وصف البند</span><textarea name="description" defaultValue={item.description} required maxLength={1000}/><div className="grid grid-cols-3 gap-1"><div><span>الوحدة</span><select className="w-full rounded border p-1" name="unit" defaultValue={item.unit === "م2" ? "م²" : item.unit}>{["عدد","مقطوعية","م.ط","م²","عجلة","درج"].map(unit=><option key={unit} value={unit}>{unit}</option>)}</select></div><div><span>الكمية</span><input className="w-full rounded border p-1" type="number" min="0.01" step="any" name="quantity" defaultValue={item.quantity} required/></div><div><span>الفئة (ج.م)</span><input className="w-full rounded border p-1" type="number" min="0.01" step="any" name="unit_price" defaultValue={item.unit_price} required/></div></div><button type="submit" className="rounded bg-[#030957] p-2 text-white" disabled={editSaving||saving}>{editSaving?"جارٍ الحفظ…":"حفظ التعديل"}</button></form></details>}<label><MessageSquareText size={14}/><textarea rows={1} value={note} onChange={(e)=>setNote(line,e.target.value)} placeholder="ملاحظة على هذا البند — اتركه فارغًا إذا كان مطابقًا"/><small>{noteSaving[line]?"جارٍ الحفظ…":note.trim()?"محفوظ":""}</small></label></article>})}</div>
-            <div className="rx-audit-note">{completed ? "تم اتخاذ قرار على مستوى الإذن بالكامل؛ البنود التي لم تُسجل عليها ملاحظات لا تُعد معتمدة بشكل مستقل." : "عدم تسجيل ملاحظة لا يعني التحقق من كل البيانات. اعتماد الإذن الكامل يتم من قرار المراجعة أدناه."}</div>
-            <div className="rx-money"><div><span>قبل الضريبة</span><b>{fmt(current.subtotal)}</b></div><div><span>VAT 14%</span><b>{fmt(current.vat_14)}</b></div><div><span>خصم 1%</span><b>{fmt(current.withholding_1)}</b></div><div className="net"><span>صافي الإذن</span><b>{fmt(current.net_total)}</b></div></div>
+            </details>}
+            <div className="rx-items" key={current.receipt_code}>
+              <h3>بنود الصيانة <small>{current.items_count} بندًا · {Object.values(itemNotes).filter(value=>value.trim()).length} ملاحظات</small></h3>
+              {!notesReady && <div className="rx-note-loading">{notesError?<><AlertCircle size={16}/>تعذر استرجاع الملاحظات <button onClick={()=>setNotesRetry(n=>n+1)}>إعادة المحاولة</button></>:"جارٍ استرجاع الملاحظات…"}</div>}
+              {current.items.map((item,index)=>{
+                const line=item.line_no||index+1;
+                const note=itemNotes[line]||"";
+                const open=expandedNotes[line] ?? Boolean(note.trim());
+                return <article key={line} className={`${note.trim()?"has-note":""} ${item.excluded?"excluded":""}`}>
+                  <div className="rx-item-row"><i>{line}</i><div><b>{item.description||"—"}</b><span>{fmt(item.quantity)} {item.unit||"—"} × {fmt(item.unit_price)} ج.م</span></div><strong>{fmt(item.total)} <small>ج.م</small></strong></div>
+                  {isQ4 && item.pricing_note && <p className="rx-price-note">{item.pricing_note}</p>}
+                  {item.excluded && <p className="rx-price-note">مستبعد من المستخلص</p>}
+                  <div className="rx-item-actions">
+                    <button className={note.trim()?"has-note":""} disabled={!notesReady || busy} aria-expanded={open} onClick={()=>setExpandedNotes(state=>({...state,[line]:!open}))}><MessageSquareText size={15}/>{note.trim()?"الملاحظة":"إضافة ملاحظة"}</button>
+                    {noteSaving[line] ? <small>جارٍ الحفظ…</small> : noteDrafts.current.has(line) ? <small className="rx-unsaved">لم تُحفظ بعد</small> : note.trim() ? <small className="rx-saved">محفوظة</small> : null}
+                  </div>
+                  {open && <label className="rx-note-field"><span className="sr-only">ملاحظة البند {line}</span><textarea rows={2} value={note} disabled={!notesReady || busy} onChange={e=>setNote(line,e.target.value)} onBlur={()=>void flushNotes()} placeholder="اكتب الاختلاف في هذا البند…"/></label>}
+                  {isQ4 && !approved && !item.excluded && <details className="rx-edit rx-item-edit"><summary>تعديل البيانات والسعر</summary>
+                    <form className="mt-2 grid gap-2" onSubmit={e=>void saveReceiptEdit(e,line)}>
+                      <label>وصف البند<textarea name="description" defaultValue={item.description} required maxLength={1000}/></label>
+                      <div className="grid grid-cols-3 gap-2">
+                        <label>الوحدة<select className="w-full rounded border p-2" name="unit" defaultValue={item.unit==="م2"?"م²":item.unit}>{["عدد","مقطوعية","م.ط","م²","عجلة","درج"].map(unit=><option key={unit} value={unit}>{unit}</option>)}</select></label>
+                        <label>الكمية<input className="w-full rounded border p-2" type="number" min="0.01" step="any" name="quantity" defaultValue={item.quantity} required/></label>
+                        <label>الفئة (ج.م)<input className="w-full rounded border p-2" type="number" min="0.01" step="any" name="unit_price" defaultValue={item.unit_price} required/></label>
+                      </div>
+                      <button type="submit" className="rounded bg-[#030957] p-2 text-white" disabled={busy || !notesReady}>{editSaving?"جارٍ الحفظ…":"حفظ التعديل"}</button>
+                    </form>
+                  </details>}
+                </article>;
+              })}
+            </div>
+            <div className="rx-money"><div><span>قبل الضريبة</span><b>{fmt(current.subtotal)}</b></div><div><span>ضريبة 14%</span><b>{fmt(current.vat_14)}</b></div><div><span>خصم 1%</span><b>{fmt(current.withholding_1)}</b></div><div className="net"><span>صافي الإذن</span><b>{fmt(current.net_total)} ج.م</b></div></div>
           </section>
 
           <section className={`rx-decision ${approved?"ok":incorrect?"bad":""}`}>
-            <div className="rx-card-head"><div><span>قرار المراجعة</span><b>هل الإذن مطابق للبيانات المسجلة؟</b></div>{completed&&<strong className={approved?"ok":"bad"}>{approved?<><CheckCircle2 size={15}/>معتمد</>:<><XCircle size={15}/>غير معتمد</>}</strong>}</div>
-            <div className="rx-choice"><button className={selectedResult==="correct"?"selected ok":"ok"} disabled={hasItemNotes} onClick={()=>{setSelectedResult("correct");setGeneralComment("")}}><CheckCircle2/><b>مطابق</b><span>اعتماد الإذن كما هو</span></button><button className={selectedResult==="incorrect"?"selected bad":"bad"} onClick={()=>setSelectedResult("incorrect")}><XCircle/><b>غير مطابق</b><span>توجد ملاحظة أو اختلاف</span></button></div>
-            {hasItemNotes && <div className="rx-hint"><MessageSquareText size={15}/>وجود ملاحظة على بند يجعل الإذن تلقائيًا «خطأ» حتى إزالة الملاحظات.</div>}
-            {selectedResult==="incorrect"&&<label className="rx-general"><span>ملاحظة عامة <small>اختيارية إذا كتبت ملاحظات على البنود</small></span><textarea rows={3} value={generalComment} onChange={(e)=>setGeneralComment(e.target.value)} placeholder="ملخص عام للمشكلة إن لزم…"/></label>}
-            <button className="rx-save" onClick={saveAndNext} disabled={!selectedResult||saving||editSaving}>{saving?"جارٍ الحفظ…":completed?"حفظ التحديث":selectedResult==="correct"?"اعتماد والانتقال للتالي":"حفظ الملاحظات والانتقال للتالي"}</button>
-            <div className="rx-shortcuts"><span>1 مطابق</span><span>2 غير مطابق</span><span>← → تنقل</span><span>+ − تكبير</span><span>ملاحظات البنود تحفظ تلقائيًا</span></div>
+            <div className="rx-decision-head"><b>قرار مراجعة الإذن</b>{decisionDirty&&<span>قرار غير محفوظ</span>}</div>
+            <div className="rx-choice">
+              <button className={selectedResult==="correct"?"selected ok":"ok"} aria-pressed={selectedResult==="correct"} disabled={hasItemNotes || !notesReady || busy} onClick={()=>{setSelectedResult("correct");setGeneralComment("");}}><CheckCircle2/><b>مطابق</b></button>
+              <button className={selectedResult==="incorrect"?"selected bad":"bad"} aria-pressed={selectedResult==="incorrect"} disabled={!notesReady || busy} onClick={()=>setSelectedResult("incorrect")}><XCircle/><b>غير مطابق</b></button>
+            </div>
+            {hasItemNotes && <div className="rx-hint"><MessageSquareText size={15}/>توجد ملاحظات على البنود؛ أزلها قبل اعتماد الإذن كمطابق.</div>}
+            {selectedResult==="incorrect"&&<label className="rx-general"><span>ملاحظة عامة <small>{hasItemNotes?"اختيارية":"مطلوبة"}</small></span><textarea rows={2} disabled={busy} value={generalComment} onChange={e=>setGeneralComment(e.target.value)} placeholder="ملخص الاختلاف…"/></label>}
+            <button className="rx-save" onClick={saveAndNext} disabled={!selectedResult || !notesReady || busy || (selectedResult==="incorrect"&&!hasItemNotes&&!generalComment.trim())}>{saving?"جارٍ الحفظ…":completed?"حفظ تحديث القرار":selectedResult==="correct"?"اعتماد والانتقال للتالي":selectedResult==="incorrect"?"حفظ الملاحظات والانتقال":"اختر قرار المراجعة"}</button>
+            <div className="rx-shortcuts"><span>الاعتماد للإذن بالكامل بعد الحفظ، وليس لكل بند منفرد.</span></div>
           </section>
-          </div>
         </aside>
       </main>
 
@@ -646,11 +791,6 @@ export default function ReceiptReviewExperience() {
           <button className="rx-start-review" onClick={()=>void saveReviewerIdentity()} disabled={!reviewerDraft.trim()||identitySaving}>{identitySaving?"جارٍ الحفظ…":session.completed_count?"متابعة المراجعة":"بدء المراجعة"}</button>
           {session.reviewer_name && <button className="rx-modal-cancel" onClick={()=>setIdentityOpen(false)}>إلغاء</button>}
         </div>
-      </div>}
-
-      {session.status === "completed" && <div className="rx-finish-bar">
-        <div><CheckCircle2 size={18}/><span>اكتملت المراجعة</span><b>{session.correct_count} معتمد</b><b>{session.incorrect_count} غير معتمد</b></div>
-        <div><button onClick={exportExcel} disabled={exporting!==null}><FileSpreadsheet size={15}/>Excel</button><button onClick={exportPdf} disabled={exporting!==null}><FileText size={15}/>PDF</button></div>
       </div>}
 
       {fatalError && <div className="rx-toast"><AlertCircle size={17}/>{fatalError}<button onClick={()=>setFatalError("")}>×</button></div>}

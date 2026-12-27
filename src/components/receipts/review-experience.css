@@ -250,3 +250,12 @@
 @media(max-width:760px){.rx-welcome-card{padding:20px;border-radius:18px}.rx-welcome-copy h2{font-size:21px}}
 
 .rx-canvas.rx-pannable{cursor:grab}.rx-canvas.rx-pannable:active{cursor:grabbing}
+
+.rx-items-heading{display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap}
+.rx-items-heading h3{flex:1;min-width:155px}
+.rx-review-font{display:flex;gap:3px;align-items:center;flex-shrink:0;direction:ltr}
+.rx-review-font button{border:1px solid var(--rx-border);background:#f8fafc;color:var(--rx-navy);border-radius:5px;font-size:10px;padding:3px 5px;font-weight:700}
+.rx-data .rx-card-head b{font-size:calc(17px * var(--rx-font-scale,1))}
+.rx-data .rx-item-row>div b,.rx-data .rx-item-row>strong{font-size:calc(14px * var(--rx-font-scale,1))}
+.rx-data .rx-item-row>div span,.rx-data .rx-price-note{font-size:calc(12px * var(--rx-font-scale,1))}
+.rx-data .rx-facts b,.rx-data .rx-money b,.rx-data .rx-note-field textarea{font-size:calc(13px * var(--rx-font-scale,1))}

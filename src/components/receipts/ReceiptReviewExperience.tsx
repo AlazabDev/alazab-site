@@ -136,7 +136,12 @@ export default function ReceiptReviewExperience() {
   const [successFlash, setSuccessFlash] = useState<number | null>(null);
 
   const TOTAL = receipts.length;
-  const isQ4 = receipts[0]?.receipt_number === 121 && receipts[receipts.length-1]?.receipt_number === 207;
+  const isQ4 = receipts[0]?.receipt_number === 121 && receipts[receipts.length - 1]?.receipt_number === 205;
+  const closingTotals = useMemo(() => receipts.reduce((totals, receipt) => ({
+    items: totals.items + Number(receipt.items_count),
+    subtotal: totals.subtotal + Number(receipt.subtotal),
+    net: totals.net + Number(receipt.net_total),
+  }), { items: 0, subtotal: 0, net: 0 }), [receipts]);
   const current = receipts[currentIndex] || null;
   const currentReceiptNumber = current?.receipt_number;
   const currentReview = current ? reviews[current.receipt_number] : undefined;
@@ -534,7 +539,7 @@ export default function ReceiptReviewExperience() {
       <header className="rx-topbar">
         <div className="rx-title">
           <div className="rx-brandline"><span>UberFix</span><i>•</i><span>Alazab</span><button type="button" className="rx-reviewer-chip" onClick={()=>setIdentityOpen(true)}><UserRound size={13}/>{session.reviewer_name || reviewerName || "تحديد المراجع"}</button></div>
-          <h1>{isQ4 ? "اعتماد صيانة أبو عوف — Q4 2026" : "مراجعة أذون استلام الصيانة"}</h1>
+          <h1>{isQ4 ? "اعتماد مستخلص صيانة أبو عوف — Q4 2026" : "مراجعة أذون استلام الصيانة"}</h1>
           <div className="rx-titlemeta">
             <span className={visualResult === "correct" ? "ok" : visualResult === "incorrect" ? "bad" : "pending"}>
               {visualResult === "correct" ? "معتمد" : visualResult === "incorrect" ? "غير معتمد" : "قيد المراجعة"}
@@ -556,6 +561,14 @@ export default function ReceiptReviewExperience() {
         </div>
       </header>
 
+      {isQ4 && (
+        <div className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2 border-b border-slate-200 bg-white px-4 py-2 text-xs text-[#030957]">
+          <span><b>{TOTAL}</b> إذنًا</span>
+          <span><b>{closingTotals.items}</b> بندًا</span>
+          <span>قبل الضريبة: <b>{fmt(closingTotals.subtotal)} ج.م</b></span>
+          <span>صافي المستخلص: <b>{fmt(closingTotals.net)} ج.م</b></span>
+        </div>
+      )}
       <nav className="rx-strip">
         {visibleNumbers.map((number) => {
           const entry = reviews[number];
@@ -600,7 +613,7 @@ export default function ReceiptReviewExperience() {
                 <span>التاريخ</span><input className="rounded border p-2" name="receipt_date" type="date" defaultValue={current.receipt_date} required min="2026-01-01" max="2026-12-31"/>
                 <button type="submit" className="rounded bg-[#030957] p-2 text-white" disabled={editSaving||saving}>حفظ بيانات الإذن</button>
               </form>
-            </details>}<div className="rx-items"><h3>بنود الصيانة <small>اكتب الملاحظة على نفس البند</small></h3>{current.items.map((item,index)=>{const line=item.line_no||index+1;const note=itemNotes[line]||"";return <article key={line} className={note.trim()?"has-note":""}><div className="rx-item-row"><i>{line}</i><div><b>{item.description||"—"}</b><span>{item.unit||"—"} × {fmt(item.quantity)} × {fmt(item.unit_price)}</span></div><strong>{fmt(item.total)}</strong></div>{isQ4 && item.pricing_note && <p className="my-1 text-xs text-slate-600">{item.pricing_note}</p>}{isQ4 && !approved && !item.excluded && <details key={current.receipt_code+"-"+line} className="mt-2 rounded border border-slate-200 p-2 text-xs"><summary className="cursor-pointer font-bold text-[#030957]">تعديل البند</summary><form className="mt-2 grid gap-2" onSubmit={e=>void saveReceiptEdit(e,line)}><span>وصف البند</span><textarea name="description" defaultValue={item.description} required maxLength={1000}/><div className="grid grid-cols-3 gap-1"><div><span>الوحدة</span><select className="w-full rounded border p-1" name="unit" defaultValue={item.unit === "م2" ? "م²" : item.unit}>{["عدد","مقطوعية","م.ط","م²"].map(unit=><option key={unit} value={unit}>{unit}</option>)}</select></div><div><span>الكمية</span><input className="w-full rounded border p-1" type="number" min="0.01" step="any" name="quantity" defaultValue={item.quantity} required/></div><div><span>الفئة (ج.م)</span><input className="w-full rounded border p-1" type="number" min="0.01" step="any" name="unit_price" defaultValue={item.unit_price} required/></div></div><button type="submit" className="rounded bg-[#030957] p-2 text-white" disabled={editSaving||saving}>{editSaving?"جارٍ الحفظ…":"حفظ التعديل"}</button></form></details>}<label><MessageSquareText size={14}/><textarea rows={1} value={note} onChange={(e)=>setNote(line,e.target.value)} placeholder="ملاحظة على هذا البند — اتركه فارغًا إذا كان مطابقًا"/><small>{noteSaving[line]?"جارٍ الحفظ…":note.trim()?"محفوظ":""}</small></label></article>})}</div>
+            </details>}<div className="rx-items"><h3>بنود الصيانة <small>اكتب الملاحظة على نفس البند</small></h3>{current.items.map((item,index)=>{const line=item.line_no||index+1;const note=itemNotes[line]||"";return <article key={line} className={note.trim()?"has-note":""}><div className="rx-item-row"><i>{line}</i><div><b>{item.description||"—"}</b><span>{item.unit||"—"} × {fmt(item.quantity)} × {fmt(item.unit_price)}</span></div><strong>{fmt(item.total)}</strong></div>{isQ4 && item.pricing_note && <p className="my-1 text-xs text-slate-600">{item.pricing_note}</p>}{isQ4 && !approved && !item.excluded && <details key={current.receipt_code+"-"+line} className="mt-2 rounded border border-slate-200 p-2 text-xs"><summary className="cursor-pointer font-bold text-[#030957]">تعديل البند</summary><form className="mt-2 grid gap-2" onSubmit={e=>void saveReceiptEdit(e,line)}><span>وصف البند</span><textarea name="description" defaultValue={item.description} required maxLength={1000}/><div className="grid grid-cols-3 gap-1"><div><span>الوحدة</span><select className="w-full rounded border p-1" name="unit" defaultValue={item.unit === "م2" ? "م²" : item.unit}>{["عدد","مقطوعية","م.ط","م²","عجلة","درج"].map(unit=><option key={unit} value={unit}>{unit}</option>)}</select></div><div><span>الكمية</span><input className="w-full rounded border p-1" type="number" min="0.01" step="any" name="quantity" defaultValue={item.quantity} required/></div><div><span>الفئة (ج.م)</span><input className="w-full rounded border p-1" type="number" min="0.01" step="any" name="unit_price" defaultValue={item.unit_price} required/></div></div><button type="submit" className="rounded bg-[#030957] p-2 text-white" disabled={editSaving||saving}>{editSaving?"جارٍ الحفظ…":"حفظ التعديل"}</button></form></details>}<label><MessageSquareText size={14}/><textarea rows={1} value={note} onChange={(e)=>setNote(line,e.target.value)} placeholder="ملاحظة على هذا البند — اتركه فارغًا إذا كان مطابقًا"/><small>{noteSaving[line]?"جارٍ الحفظ…":note.trim()?"محفوظ":""}</small></label></article>})}</div>
             <div className="rx-audit-note">{completed ? "تم اتخاذ قرار على مستوى الإذن بالكامل؛ البنود التي لم تُسجل عليها ملاحظات لا تُعد معتمدة بشكل مستقل." : "عدم تسجيل ملاحظة لا يعني التحقق من كل البيانات. اعتماد الإذن الكامل يتم من قرار المراجعة أدناه."}</div>
             <div className="rx-money"><div><span>قبل الضريبة</span><b>{fmt(current.subtotal)}</b></div><div><span>VAT 14%</span><b>{fmt(current.vat_14)}</b></div><div><span>خصم 1%</span><b>{fmt(current.withholding_1)}</b></div><div className="net"><span>صافي الإذن</span><b>{fmt(current.net_total)}</b></div></div>
           </section>

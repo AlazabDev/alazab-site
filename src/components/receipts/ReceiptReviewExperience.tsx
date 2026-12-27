@@ -23,7 +23,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
-import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { CSSProperties, FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { supabase } from "@/integrations/supabase/client";
 import {
@@ -110,6 +110,8 @@ function mapReviews(entries: ReviewEntry[]) {
 export default function ReceiptReviewExperience() {
   const viewerRef = useRef<HTMLElement>(null);
   const canvasRef = useRef<HTMLDivElement>(null);
+  const dataRef = useRef<HTMLElement>(null);
+  const noteTimer = useRef<number | undefined>(undefined);
   const noteDrafts = useRef(new Map<number, string>());
   const noteFlush = useRef<Promise<boolean> | null>(null);
   const navigationLock = useRef(false);
@@ -139,6 +141,7 @@ export default function ReceiptReviewExperience() {
   const [imageError, setImageError] = useState(false);
   const [zoom, setZoom] = useState(1);
   const [fit, setFit] = useState<"page" | "width">("page");
+  const [reviewZoom, setReviewZoom] = useState(1);
   const [showStamp, setShowStamp] = useState(false);
   const [imageRetry, setImageRetry] = useState(0);
   const [imageSize, setImageSize] = useState({ width: 0, height: 0 });
@@ -204,6 +207,7 @@ export default function ReceiptReviewExperience() {
   // Persist item notes before changing receipt or committing a decision. Serialize writes
   // so a slower earlier request cannot overwrite the reviewer's latest text.
   const flushNotes = useCallback(async () => {
+    window.clearTimeout(noteTimer.current);
     if (noteFlush.current) return noteFlush.current;
     if (!currentReceiptNumber || !sessionToken) return false;
     if (!noteDrafts.current.size) return true;
@@ -236,7 +240,7 @@ export default function ReceiptReviewExperience() {
 
   const navigateTo = useCallback(async (index: number) => {
     if (index < 0 || index >= receipts.length || index === currentIndex || busy || navigationLock.current) return;
-    if (decisionDirty && !window.confirm("قرار المراجعة لم يُحفظ بعد. هل تريد الانتقال دون حفظ القرار؟")) return;
+    if (decisionDirty && !window.confirm("قرار المراجعة لم يُحفظ بعد. هل تريد الانتقال دون حفظ القرار؟ ستحفظ ملاحظات البنود قبل الانتقال.")) return;
     navigationLock.current = true;
     setNavigating(true);
     try {
@@ -319,6 +323,9 @@ export default function ReceiptReviewExperience() {
     let active = true;
     setZoom(1);
     setRotation(0);
+    window.clearTimeout(noteTimer.current);
+    dataRef.current?.scrollTo({ top: 0 });
+    canvasRef.current?.scrollTo({ top: 0, left: 0 });
     setNotesLoadedFor(null);
     setNotesError(false);
     setItemNotes({});
@@ -343,7 +350,7 @@ export default function ReceiptReviewExperience() {
     void rpc("auf_review_touch", {
       p_session_token: sessionToken, p_receipt_number: currentReceiptNumber,
     }).catch(console.error);
-    return () => { active = false; };
+    return () => { active = false; window.clearTimeout(noteTimer.current); };
   }, [currentReceiptNumber, notesRetry, rpc, sessionToken]);
 
   useEffect(() => {
@@ -422,6 +429,8 @@ export default function ReceiptReviewExperience() {
     noteDrafts.current.set(lineNo, value);
     setItemNotes(currentNotes => ({ ...currentNotes, [lineNo]: value }));
     if (value.trim()) setSelectedResult("incorrect");
+    window.clearTimeout(noteTimer.current);
+    noteTimer.current = window.setTimeout(() => void flushNotes(), 600);
   };
 
   const saveReviewerIdentity = async () => {
@@ -717,7 +726,7 @@ export default function ReceiptReviewExperience() {
         </section>
 
         <aside className={`rx-review ${mobileView==="review"?"rx-mobile-active":""}`}>
-          <section className="rx-data">
+          <section className="rx-data" ref={dataRef} style={{"--rx-font-scale":reviewZoom} as CSSProperties}>
             <div className="rx-card-head"><div><span>بيانات الإذن</span><b>{current.branch}</b></div><strong className={approved?"ok":incorrect?"bad":"pending"}>{approved?"✓ معتمد":incorrect?"× غير معتمد":"قيد المراجعة"}</strong></div>
             <div className="rx-facts"><div><span>رقم الإذن</span><b>{current.receipt_code}</b></div><div><span>التاريخ</span><b>{current.receipt_date}</b></div><div><span>عدد البنود</span><b>{current.items_count}</b></div><div><span>إجمالي الأعمال</span><b>{fmt(current.subtotal)} ج.م</b></div></div>
             {isQ4 && !approved && <details key={current.receipt_code} className="rx-edit">
@@ -729,7 +738,7 @@ export default function ReceiptReviewExperience() {
               </form>
             </details>}
             <div className="rx-items" key={current.receipt_code}>
-              <h3>بنود الصيانة <small>{current.items_count} بندًا · {Object.values(itemNotes).filter(value=>value.trim()).length} ملاحظات</small></h3>
+              <div className="rx-items-heading"><h3>بنود الصيانة <small>{current.items_count} بندًا · {Object.values(itemNotes).filter(value=>value.trim()).length} ملاحظات</small></h3><div className="rx-review-font" aria-label="حجم خط البيانات"><button aria-label="تصغير النص" title="تصغير النص" disabled={reviewZoom<=.9} onClick={()=>setReviewZoom(z=>Math.max(.9,Math.round((z-.1)*10)/10))}>A−</button><button aria-label="إعادة حجم النص" title="إعادة حجم النص" onClick={()=>setReviewZoom(1)}>{Math.round(reviewZoom*100)}%</button><button aria-label="تكبير النص" title="تكبير النص" disabled={reviewZoom>=1.4} onClick={()=>setReviewZoom(z=>Math.min(1.4,Math.round((z+.1)*10)/10))}>A+</button></div></div>
               {!notesReady && <div className="rx-note-loading">{notesError?<><AlertCircle size={16}/>تعذر استرجاع الملاحظات <button onClick={()=>setNotesRetry(n=>n+1)}>إعادة المحاولة</button></>:"جارٍ استرجاع الملاحظات…"}</div>}
               {current.items.map((item,index)=>{
                 const line=item.line_no||index+1;

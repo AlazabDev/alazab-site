@@ -19,6 +19,8 @@ const fs = require('fs');
 const os = require('os');
 const axios = require('axios');
 const { Pool } = require('pg');
+const daftra = require('./daftra/gateway');
+const { makeShutdown, pathOnly } = require('../lib/runtime');
 const { createStore: createAzStore } = require('./knowledge/tools');
 
 require('dotenv').config({ path: path.join(__dirname, '..', '.env') });
@@ -164,6 +166,11 @@ function limitValue(input, fallback = 20, max = 200) {
 }
 
 const toolDefinitions = {
+  ...Object.fromEntries(Object.keys(daftra.IDS).map(entity => [`daftra.${entity}.list`, {
+    title: `List Daftra ${entity} (read-only)`,
+    input: { page: 'optional integer', limit: 'optional integer', search: 'optional keyword for products, clients, invoices' },
+    run: payload => daftra.list(entity, payload),
+  }])) ,
   ping: {
     title: 'Ping MCP server',
     input: {},
@@ -502,12 +509,16 @@ app.post(['/v1', '/v1/'], validateInternalKey, async (req, res) => {
   }
 });
 
+app.get('/catalog/daftra', validateInternalKey, (_req, res) => {
+  res.json(loadJson('daftra/source/catalog.json', []));
+});
+
 app.get('/catalog/maintenance', validateInternalKey, (req, res) => {
   res.json(maintenanceCatalog);
 });
 
 app.use((req, res) => {
-  res.status(404).json({ ok: false, error: 'Route not found', path: req.originalUrl, requestId: req.requestId });
+  res.status(404).json({ ok: false, error: 'Route not found', path: pathOnly(req.originalUrl), requestId: req.requestId });
 });
 
 const server = app.listen(PORT, '127.0.0.1', () => {
@@ -515,16 +526,14 @@ const server = app.listen(PORT, '127.0.0.1', () => {
   console.log(`MCP tools: ${getToolNames().length}`);
 });
 
-async function shutdown(signal) {
-  console.log(`[MCP] ${signal} received — shutting down`);
-  server.close(async () => {
-    if (waIngestPool) await waIngestPool.end().catch(() => {});
-    process.exit(0);
-  });
-  setTimeout(() => process.exit(1), 5000).unref();
-}
-
+const { shutdown } = makeShutdown(server, {
+  close: () => waIngestPool?.end(), timeoutMs: 4000,
+});
+server.on('error', error => {
+  console.error('[MCP][listen]', error.code);
+  process.exit(['EADDRINUSE', 'EACCES'].includes(error.code) ? 78 : 1);
+});
 process.on('SIGTERM', () => shutdown('SIGTERM'));
 process.on('SIGINT', () => shutdown('SIGINT'));
-process.on('unhandledRejection', (reason) => console.error('[MCP unhandledRejection]', reason));
-process.on('uncaughtException', (error) => console.error('[MCP uncaughtException]', error));
+process.on('unhandledRejection', () => shutdown('unhandledRejection', 1));
+process.on('uncaughtException', () => shutdown('uncaughtException', 1));

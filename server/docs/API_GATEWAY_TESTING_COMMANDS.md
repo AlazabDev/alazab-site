@@ -1,3 +1,5 @@
+> **Current audit entrypoint:** `bash server/ts-links.sh --inventory` (no network), `bash server/ts-links.sh` (approved read-only public probes). The historical examples below include mutating requests; they are integration examples to run only in a controlled test environment, not link checks.
+
 # 🧪 أوامر اختبار دورة حياة طلب الصيانة عبر API Gateway
 
 > **جميع الأوامر تستخدم `x-api-key` فقط — لا حاجة لـ SERVICE_ROLE_KEY إطلاقاً.**

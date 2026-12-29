@@ -2,9 +2,10 @@
 
 const express = require('express');
 const helmet = require('helmet');
+require('dotenv').config({ path: require('node:path').join(__dirname, '..', '.env') });
 const router = require('./router');
-
-require('dotenv').config();
+const { closePool, query } = require('./db');
+const { createReadiness, makeShutdown, publicError, pathOnly } = require('../lib/runtime');
 
 const app = express();
 const HOST = process.env.CENTRAL_WEBHOOK_HOST || '127.0.0.1';
@@ -19,30 +20,34 @@ app.use(express.json({
   },
 }));
 app.use(express.urlencoded({ extended: true, limit: '2mb' }));
+const readiness = createReadiness({ database: async () => (await query('SELECT 1 AS ready')).rows[0]?.ready === 1 });
+app.get('/ready', async (_req, res) => {
+  res.set('Cache-Control', 'no-store');
+  const result = await readiness();
+  res.status(result.ok ? 200 : 503).json(result);
+});
 app.use('/', router);
 
-app.use((req, res) => res.status(404).json({ error: 'Not found', path: req.originalUrl }));
+app.use((req, res) => res.status(404).json({ error: 'Not found', path: pathOnly(req.originalUrl) }));
 app.use((error, req, res, _next) => {
   console.error('[central-webhook]', error.message);
-  res.status(error.status || 500).json({ error: error.message || 'Internal server error' });
+  if (res.headersSent) return _next(error);
+  const safeError = publicError(error);
+  res.status(safeError.status).json({ error: safeError.message });
 });
 
 const server = app.listen(PORT, HOST, () => {
   console.log(`Alazab Central Webhook listening on http://${HOST}:${PORT}`);
 });
 
-function shutdown(signal) {
-  console.log(`[central-webhook] ${signal} received`);
-  server.close(() => process.exit(0));
-  setTimeout(() => process.exit(1), 5000).unref();
-}
-
+const { shutdown } = makeShutdown(server, { close: closePool, timeoutMs: 4000 });
+server.on('error', error => {
+  console.error('[central-webhook][listen]', error.code);
+  process.exit(['EADDRINUSE', 'EACCES'].includes(error.code) ? 78 : 1);
+});
 process.on('SIGTERM', () => shutdown('SIGTERM'));
 process.on('SIGINT', () => shutdown('SIGINT'));
-process.on('unhandledRejection', (reason) => console.error('[central-webhook][unhandledRejection]', reason));
-process.on('uncaughtException', (error) => {
-  console.error('[central-webhook][uncaughtException]', error);
-  shutdown('uncaughtException');
-});
+process.on('unhandledRejection', () => shutdown('unhandledRejection', 1));
+process.on('uncaughtException', () => shutdown('uncaughtException', 1));
 
 module.exports = app;

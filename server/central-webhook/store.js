@@ -16,7 +16,10 @@ function appendFallback(record) {
     fs.mkdirSync(path.dirname(fallbackFile), { recursive: true });
     fs.appendFileSync(fallbackFile, `${JSON.stringify(record)}\n`, { encoding: 'utf8', mode: 0o600 });
   } catch (error) {
-    console.error('[central-webhook] fallback log failed:', error.message);
+    console.error('[central-webhook] fallback log failed:', error.code || 'write_failed');
+    const unavailable = new Error('Event storage unavailable');
+    unavailable.status = 503;
+    throw unavailable;
   }
 }
 

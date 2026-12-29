@@ -229,7 +229,6 @@ function createApp(config = configFromEnv(), { log = (event, data) => console.lo
     return res.json(batch ? responses : responses[0]);
   });
 
-  // eslint-disable-next-line no-unused-vars
   app.use((error, _req, res, _next) => {
     if (res.headersSent) return undefined;
     if (error.type === 'entity.parse.failed') return res.status(400).json(jsonRpcError(null, -32700, 'Parse error'));

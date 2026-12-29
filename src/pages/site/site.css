@@ -1,0 +1,3 @@
+html:has( .site-template ) {
+  font-size: max( var( --base-font-size ), calc( 16px + 6.4 * ( 100vw - 1440px ) / 1440 ) );
+}

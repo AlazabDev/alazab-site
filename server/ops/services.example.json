@@ -1,0 +1,15 @@
+{
+  "alazab-site": [
+    {"name":"api","url":"http://127.0.0.1:3004/health"},
+    {"name":"api-readiness","url":"http://127.0.0.1:3004/ready"},
+    {"name":"mcp","url":"http://127.0.0.1:4005/health"},
+    {"name":"daftra","url":"http://127.0.0.1:4007/healthz"},
+    {"name":"webhook","url":"http://127.0.0.1:4010/health"},
+    {"name":"webhook-readiness","url":"http://127.0.0.1:4010/ready"},
+    {"name":"openai-mcp","url":"http://127.0.0.1:4015/health"},
+    {"name":"knowledge","url":"http://127.0.0.1:4018/health"}
+  ],
+  "ollama": [
+    {"name":"ollama","url":"http://127.0.0.1:11434/api/version"}
+  ]
+}

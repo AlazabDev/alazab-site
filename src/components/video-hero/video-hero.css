@@ -1,0 +1,15 @@
+.video-hero-settle {
+  transform: scale( 1.08 );
+  animation: video-hero-settle 1200ms cubic-bezier( 0.16, 1, 0.3, 1 ) both;
+}
+
+@keyframes video-hero-settle {
+  from { transform: scale( 1.134 ); }
+  to { transform: scale( 1.08 ); }
+}
+
+@media ( prefers-reduced-motion: reduce ) {
+  .video-hero-settle {
+    animation: none;
+  }
+}

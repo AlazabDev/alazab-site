@@ -28,6 +28,7 @@ module.exports = [
         URLSearchParams: "readonly",
         fetch: "readonly",
         AbortSignal: "readonly",
+        structuredClone: "readonly",
       },
     },
     rules: {

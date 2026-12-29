@@ -18,6 +18,7 @@ const helmet = require('helmet');
 const morgan = require('morgan');
 const crypto = require('crypto');
 const rateLimit = require('express-rate-limit');
+const { createReadiness, makeShutdown, pathOnly, publicError, stripeWebhookMount } = require('./lib/runtime');
 require('dotenv').config();
 
 // ── Logger ────────────────────────────────────────────────────
@@ -162,8 +163,10 @@ app.use(
 );
 
 // ── HTTP Logging (Morgan → Winston) ──────────────────────────
+// Never log query strings (webhook verification tokens and OAuth codes).
+morgan.token('safe-path', req => pathOnly(req.originalUrl));
 app.use(
-  morgan('combined', {
+  morgan(':remote-addr :method :safe-path :status :res[content-length] :response-time ms', {
     stream: logger.stream,
     skip: (req) => req.path === '/health' || req.path === '/ready',
   })
@@ -217,7 +220,10 @@ const adminLimiter = rateLimit({
   keyGenerator: rateLimitKeyGen,
 });
 
-app.use(globalLimiter);
+app.use((req, res, next) => {
+  if (req.path === '/health' || req.path === '/api/health' || req.path === '/ready') return next();
+  return globalLimiter(req, res, next);
+});
 
 // ── Request ID ────────────────────────────────────────────────
 app.use((req, res, next) => {
@@ -233,41 +239,6 @@ function rawBodySaver(req, res, buf) {
   }
 }
 
-function verifyMetaSignature(req, res, next) {
-  const appSecret = process.env.META_APP_SECRET || process.env.FACEBOOK_APP_SECRET;
-
-  if (!appSecret) {
-    return res.status(500).json({ error: 'META_APP_SECRET is missing' });
-  }
-
-  const signature = req.headers['x-hub-signature-256'];
-
-  if (!signature) {
-    return res.status(401).json({ error: 'Missing Meta signature header' });
-  }
-
-  const rawBody = req.rawBody;
-
-  if (!rawBody || !Buffer.isBuffer(rawBody)) {
-    return res.status(400).json({ error: 'Missing raw body' });
-  }
-
-  const expected = 'sha256=' + crypto.createHmac('sha256', appSecret).update(rawBody).digest('hex');
-
-  const sigBuf = Buffer.from(signature, 'utf8');
-  const expBuf = Buffer.from(expected, 'utf8');
-
-  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
-    return res.status(401).json({
-      error: 'Invalid Meta signature',
-      received_length: sigBuf.length,
-      expected_length: expBuf.length,
-    });
-  }
-
-  return next();
-}
-
 // ── Health / readiness ────────────────────────────────────────
 app.get('/health', (req, res) => {
   res.status(200).json({ ok: true });
@@ -277,90 +248,42 @@ app.get('/api/health', (req, res) => {
   res.status(200).json({ ok: true });
 });
 
-// Readiness is distinct from liveness: check the dependencies used by this API.
+// Keep liveness independent from dependencies. Concurrent probes share one bounded check.
+const readiness = createReadiness({
+  database: async () => {
+    const { query } = require('./db');
+    const result = await query('SELECT 1 AS ready');
+    return result?.rows?.[0]?.ready === 1;
+  },
+  mcp_gateway: async () => {
+    const port = Number(process.env.MCP_PORT || 4005);
+    const response = await fetch(`http://127.0.0.1:${port}/health`, {
+      signal: AbortSignal.timeout(2500),
+    });
+    return response.ok && (await response.json())?.service === 'alazab-mcp';
+  },
+});
 app.get('/ready', async (_req, res) => {
-  const timeoutMs = 3000;
-  const bounded = async (fn) => {
-    let timer;
-    try {
-      return await Promise.race([
-        Promise.resolve().then(fn),
-        new Promise((_, reject) => {
-          timer = setTimeout(() => reject(new Error('Readiness timeout')), timeoutMs);
-        }),
-      ]);
-    } finally {
-      clearTimeout(timer);
-    }
-  };
-  const [database, gateway] = await Promise.allSettled([
-    bounded(async () => {
-      const { query } = require('./db');
-      const result = await query('SELECT 1 AS ready');
-      return result?.rows?.[0]?.ready === 1;
-    }),
-    bounded(async () => {
-      const port = Number(process.env.MCP_PORT || 4005);
-      const response = await fetch(`http://127.0.0.1:${port}/health`, {
-        signal: AbortSignal.timeout(timeoutMs),
-      });
-      if (!response.ok) return false;
-      const health = await response.json();
-      return health?.service === 'alazab-mcp';
-    }),
-  ]);
-  const checks = {
-    database: database.status === 'fulfilled' && database.value === true,
-    mcp_gateway: gateway.status === 'fulfilled' && gateway.value === true,
-  };
-  const ready = Object.values(checks).every(Boolean);
-  res.status(ready ? 200 : 503).json({ ok: ready, checks });
+  res.set('Cache-Control', 'no-store');
+  const result = await readiness();
+  res.status(result.ok ? 200 : 503).json(result);
 });
 
-// للـ Webhook (مهم: يكون قبل express.json) ───────────────────────
-app.post('/api/stripe/webhook', express.raw({ type: 'application/json' }), stripeRoutes);
+// Mount only the webhook before standard parsers. The router itself owns express.raw.
+app.use('/api/stripe', stripeWebhookMount(stripeRoutes));
 
 // ── Admin graphical dashboard ─────────────────────────────────
 app.get(['/dashboard', '/admin', '/admin/dashboard'], (req, res) => {
   res.redirect('/');
 });
 
-// ── WhatsApp webhook verification (GET) ───────────────────────
-app.get('/api/webhook/whatsapp', (req, res) => {
-  const mode = req.query['hub.mode'];
-  const token = req.query['hub.verify_token'];
-  const challenge = req.query['hub.challenge'];
-
-  if (!mode || !token || !challenge) {
-    return res.status(400).json({ error: 'Missing webhook verification params' });
-  }
-  if (mode !== 'subscribe') {
-    return res.status(400).json({ error: 'Invalid webhook mode' });
-  }
-  if (token !== process.env.WHATSAPP_VERIFY_TOKEN) {
-    return res.status(403).json({ error: 'Invalid webhook verify token' });
-  }
-  return res.status(200).send(challenge);
-});
-
 // ── Telegram routes (before body parsers) ─────────────────────
 app.use('/api', telegramRoutes);
 
-// ── Webhook POST (raw body + Meta signature) ──────────────────
-app.use(
-  '/api/webhook',
-  webhookLimiter,
-  express.raw({ type: '*/*', limit: '10mb', verify: rawBodySaver })
-);
-app.use('/api/webhook', verifyMetaSignature);
-app.use('/api/webhook', (req, res, next) => {
-  try {
-    req.body = req.rawBody?.length ? JSON.parse(req.rawBody.toString('utf8')) : {};
-    next();
-  } catch {
-    res.status(400).json({ error: 'Invalid JSON payload in webhook' });
-  }
-});
+// ── WhatsApp callback: only signed POST receives raw body; admin endpoints use their own key.
+app.use('/api/webhook', webhookLimiter);
+app.post('/api/webhook/whatsapp',
+  express.raw({ type: '*/*', limit: '10mb', verify: rawBodySaver }));
 app.use('/api/webhook', webhookRoutes);
 
 // ── ElevenLabs routes ─────────────────────────────────────────
@@ -438,7 +361,7 @@ app.get('/api/tiktok/health', (req, res) => {
 app.use((req, res) => {
   res.status(404).json({
     error: 'Not found',
-    path: req.originalUrl,
+    path: pathOnly(req.originalUrl),
     method: req.method,
     requestId: req.requestId,
   });
@@ -450,7 +373,7 @@ app.use((err, req, res, next) => {
   logger.error('[ERROR]', {
     message: err.message,
     stack: NODE_ENV === 'production' ? undefined : err.stack,
-    path: req.originalUrl,
+    path: pathOnly(req.originalUrl),
     method: req.method,
     requestId: req.requestId,
   });
@@ -461,8 +384,9 @@ app.use((err, req, res, next) => {
   if (err.message?.startsWith('CORS blocked')) {
     return res.status(403).json({ error: err.message, requestId: req.requestId });
   }
-  res.status(err.status || 500).json({
-    error: err.message || 'Internal server error',
+  const safeError = publicError(err);
+  res.status(safeError.status).json({
+    error: safeError.message,
     requestId: req.requestId,
   });
 });
@@ -489,30 +413,12 @@ server.on('error', (error) => {
   process.exit(['EADDRINUSE', 'EACCES'].includes(error.code) ? 78 : 1);
 });
 
-// ── Graceful shutdown ─────────────────────────────────────────
-let shuttingDown = false;
-async function shutdown(signal, exitCode = 0) {
-  if (shuttingDown) return;
-  shuttingDown = true;
-  logger.info(`[SHUTDOWN] ${signal} received — draining connections...`);
-
-  server.close(async () => {
-    logger.info('[SHUTDOWN] HTTP server closed');
-    try {
-      const { closePool } = require('./db');
-      await closePool();
-    } catch {
-      /* ignore */
-    }
-    logger.info('[SHUTDOWN] Done. Exiting.');
-    process.exit(exitCode);
-  });
-
-  setTimeout(() => {
-    logger.error('[SHUTDOWN] Force exit after timeout');
-    process.exit(1);
-  }, 10_000).unref();
-}
+// ── Graceful shutdown ──────────────────────────────────────────
+const { shutdown } = makeShutdown(server, {
+  timeoutMs: 9000,
+  log: logger,
+  close: () => require('./db').closePool(),
+});
 
 process.on('SIGTERM', () => shutdown('SIGTERM'));
 process.on('SIGINT', () => shutdown('SIGINT'));

@@ -7,19 +7,7 @@ const axios = require('axios');
 const CONFIG_FILE = path.join(__dirname, '../config/dynamic-endpoints.json');
 
 // ── Auth middleware — same contract as routes/admin.js ─────────────────
-function requireAdminKey(req, res, next) {
-  const adminKey = process.env.ADMIN_API_KEY;
-  if (!adminKey) {
-    return res.status(503).json({ error: 'Admin API not configured. Set ADMIN_API_KEY in .env' });
-  }
-  const provided =
-    req.headers['x-admin-key'] ||
-    (req.headers['authorization'] || '').replace(/^Bearer\s+/i, '');
-  if (!provided || provided !== adminKey) {
-    return res.status(401).json({ error: 'Unauthorized' });
-  }
-  next();
-}
+const requireAdminKey = require('../middleware/requireAdminKey');
 
 // SSRF guard: only allow proxying to explicitly allow-listed target hosts.
 // Configure via DYNAMIC_PROXY_ALLOWED_HOSTS="api.example.com,other.example.com"

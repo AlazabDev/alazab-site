@@ -2,6 +2,7 @@
 
 const express = require('express');
 const router = express.Router();
+const requireAdminKey = require('../middleware/requireAdminKey');
 require('../config/firebase');
 const { getApps } = require('firebase-admin/app');
 const { getAuth } = require('firebase-admin/auth');
@@ -54,7 +55,7 @@ router.post('/sync', async (req, res) => {
 });
 
 // 3. إرسال إشعار لمستخدم محدد
-router.post('/send-notification', async (req, res) => {
+router.post('/send-notification', requireAdminKey, async (req, res) => {
   try {
     const { uid, title, body, data } = req.body;
     if (!uid || !title || !body) {

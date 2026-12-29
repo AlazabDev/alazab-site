@@ -39,7 +39,7 @@ function sendStoreError(res, err) {
   const msg = err?.message || 'Unable to access /az resource';
   const isClientError =
     /Invalid|denied|outside|required|Not a regular|UTF-8|Query|Search scope|Symbolic/i.test(msg);
-  return res.status(isClientError ? 400 : 500).json({ ok: false, error: msg });
+  return res.status(isClientError ? 400 : 500).json({ ok: false, error: isClientError ? msg : 'Unable to access /az resource' });
 }
 
 // Ensure fresh responses so live edits in public/az are immediately visible

@@ -1,4 +1,5 @@
 const express = require('express');
+const { safeEqual } = require('../lib/request-security');
 const { z } = require('zod');
 const { ElevenLabsClient } = require('@elevenlabs/elevenlabs-js');
 const { loadAppSecrets, getSupabaseStatus, storeWebhookEvent } = require('../supabase');
@@ -64,7 +65,7 @@ async function getChatbotConfig() {
   const chatbotApiKey =
     envConfig.chatbotApiKey || normalizeString(secretMap.ELEVENLABS_CHATBOT_API_KEY);
   const adminApiKey =
-    envConfig.adminApiKey || normalizeString(secretMap.ELEVENLABS_ADMIN_API_KEY) || chatbotApiKey;
+    envConfig.adminApiKey || normalizeString(secretMap.ELEVENLABS_ADMIN_API_KEY) || normalizeString(process.env.ADMIN_API_KEY);
   const allowedAgentIds = Array.from(
     new Set(
       [
@@ -180,7 +181,7 @@ async function persistWebhookToSupabase(payload, rawBody, signature, requestId) 
 async function parseWebhookPayload(req, config) {
   const rawBody = Buffer.isBuffer(req.rawBody)
     ? req.rawBody.toString('utf8')
-    : JSON.stringify(req.body || {});
+    : '';
 
   if (!rawBody) {
     const error = new Error('Missing webhook body');
@@ -229,7 +230,7 @@ function createApiKeyMiddleware(mode) {
     try {
       const config = await getChatbotConfig();
       const expectedApiKey =
-        mode === 'admin' ? config.adminApiKey || config.chatbotApiKey : config.chatbotApiKey;
+        mode === 'admin' ? config.adminApiKey : config.chatbotApiKey;
 
       if (!expectedApiKey) {
         return res.status(503).json({
@@ -239,7 +240,7 @@ function createApiKeyMiddleware(mode) {
       }
 
       const providedApiKey = extractRequestApiKey(req);
-      if (!providedApiKey || providedApiKey !== expectedApiKey) {
+      if (!providedApiKey || !safeEqual(providedApiKey, expectedApiKey)) {
         return res.status(401).json({
           error: 'Unauthorized',
           requestId: req.requestId,

@@ -7,6 +7,7 @@
 
 const express = require('express');
 const axios = require('axios');
+const { safeEqual, bearer } = require('../lib/request-security');
 
 const router = express.Router();
 
@@ -24,10 +25,10 @@ function requireMcpAccess(req, res, next) {
     req.headers['x-mcp-key'] ||
     req.headers['x-admin-key'] ||
     req.headers['x-api-key'] ||
-    req.headers.authorization?.replace(/^Bearer\s+/i, '') ||
+    bearer(req.headers.authorization) ||
     '';
 
-  if (!provided || provided !== configuredKey) {
+  if (!provided || !safeEqual(provided, configuredKey)) {
     return res.status(401).json({ ok: false, error: 'Unauthorized' });
   }
 
@@ -59,11 +60,12 @@ async function proxyGet(req, res, targetPath) {
       params: req.query,
       headers: proxyHeaders(req),
       timeout: Number(process.env.MCP_PROXY_TIMEOUT_MS || 120000),
+      maxRedirects: 0,
       validateStatus: () => true,
     });
     return res.status(response.status).json(response.data);
-  } catch (error) {
-    return res.status(502).json({ ok: false, error: error.message, upstream: mcpBaseUrl() });
+  } catch {
+    return res.status(502).json({ ok: false, error: 'MCP upstream unavailable' });
   }
 }
 
@@ -72,11 +74,12 @@ async function proxyPost(req, res, targetPath) {
     const response = await axios.post(`${mcpBaseUrl()}${targetPath}`, req.body || {}, {
       headers: proxyHeaders(req),
       timeout: Number(process.env.MCP_PROXY_TIMEOUT_MS || 120000),
+      maxRedirects: 0,
       validateStatus: () => true,
     });
     return res.status(response.status).json(response.data);
-  } catch (error) {
-    return res.status(502).json({ ok: false, error: error.message, upstream: mcpBaseUrl() });
+  } catch {
+    return res.status(502).json({ ok: false, error: 'MCP upstream unavailable' });
   }
 }
 

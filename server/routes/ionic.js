@@ -6,11 +6,13 @@
 
 const express = require('express');
 const router = express.Router();
+const { requireConfiguredKey } = require('../lib/request-security');
+const requireWebhookKey = requireConfiguredKey(() => process.env.IONIC_WEBHOOK_API_KEY || process.env.ADMIN_API_KEY);
 
 // ==============================================================
 // 1. استقبال Webhook من Ionic Appflow
 // ==============================================================
-router.post('/webhook', async (req, res) => {
+router.post('/webhook', requireWebhookKey, async (req, res) => {
     try {
         const payload = req.body;
         
@@ -119,7 +121,7 @@ async function processBuild(payload, buildType) {
         const aabArtifact = payload.artifacts.find(a => a.artifactType === 'AAB');
         
         if (apkArtifact) {
-            console.log(`[Ionic] APK available: ${apkArtifact.url}`);
+            console.log('[Ionic] APK available');
             result.actions.push({
                 type: 'apk_available',
                 url: apkArtifact.url,
@@ -131,7 +133,7 @@ async function processBuild(payload, buildType) {
         }
         
         if (aabArtifact) {
-            console.log(`[Ionic] AAB available: ${aabArtifact.url}`);
+            console.log('[Ionic] AAB available');
             result.actions.push({
                 type: 'aab_available',
                 url: aabArtifact.url,
@@ -155,7 +157,7 @@ async function processBuild(payload, buildType) {
         
         const wwwArtifact = payload.artifacts.find(a => a.artifactType === 'WWW_ZIP');
         if (wwwArtifact) {
-            console.log(`[Ionic] WWW ZIP available: ${wwwArtifact.url}`);
+            console.log('[Ionic] WWW ZIP available');
             result.actions.push({
                 type: 'www_zip_available',
                 url: wwwArtifact.url,

@@ -455,7 +455,7 @@ app.delete('/mcp', (_req, res) => {
 app.post('/mcp', async (req, res) => {
   if (localOAuth) {
     try { localOAuth.authenticate(req); }
-    catch (_) {
+    catch {
       res.set('WWW-Authenticate', oauthChallenge('invalid_token', 'Authentication is required'));
       return res.status(401).json(jsonRpcError(req.body?.id ?? null, -32001, 'Authentication required'));
     }

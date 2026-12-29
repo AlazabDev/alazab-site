@@ -184,26 +184,30 @@ router.post('/whatsapp', (req, res) => {
 // Native PayTabs signature uses its raw JSON body; do not apply generic Azab signing.
 router.use('/paytabs', paytabsRouter(storeAndNotify));
 
-router.post('/:source', async (req, res) => {
-  const source = String(req.params.source || '').toLowerCase();
-  if (!/^[a-z0-9][a-z0-9._-]{0,63}$/.test(source)) return res.status(400).json({ error: 'Invalid source name' });
-  if (source === 'whatsapp') return res.status(405).json({ error: 'Use /api/events/whatsapp for Meta WhatsApp callbacks' });
+router.post('/:source', async (req, res, next) => {
+  try {
+    const source = String(req.params.source || '').toLowerCase();
+    if (!/^[a-z0-9][a-z0-9._-]{0,63}$/.test(source)) return res.status(400).json({ error: 'Invalid source name' });
+    if (source === 'whatsapp') return res.status(405).json({ error: 'Use /api/events/whatsapp for Meta WhatsApp callbacks' });
 
-  const verified = source === 'github'
-    ? verifyGitHub(req, process.env.CENTRAL_GITHUB_WEBHOOK_SECRET || process.env.GITHUB_WEBHOOK_SECRET)
-    : verifyGeneric(req, source);
+    const verified = source === 'github'
+      ? verifyGitHub(req, process.env.CENTRAL_GITHUB_WEBHOOK_SECRET || process.env.GITHUB_WEBHOOK_SECRET)
+      : verifyGeneric(req, source);
 
-  if (!verified.ok) return res.status(401).json({ error: verified.reason });
+    if (!verified.ok) return res.status(401).json({ error: verified.reason });
 
-  const event = source === 'github' ? github(req) : generic(source, req);
-  const result = await storeAndNotify(event);
-  return res.status(202).json({
-    accepted: true,
-    event_id: result.event.id,
-    duplicate: result.duplicate,
-    storage: result.storage,
-    notification_status: result.notification_status || (result.notified ? 'sent' : 'not_sent'),
-  });
+    const event = source === 'github' ? github(req) : generic(source, req);
+    const result = await storeAndNotify(event);
+    return res.status(202).json({
+      accepted: true,
+      event_id: result.event.id,
+      duplicate: result.duplicate,
+      storage: result.storage,
+      notification_status: result.notification_status || (result.notified ? 'sent' : 'not_sent'),
+    });
+  } catch (error) {
+    return next(error);
+  }
 });
 
 module.exports = router;

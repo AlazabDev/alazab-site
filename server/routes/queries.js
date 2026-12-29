@@ -9,6 +9,7 @@
 
 const express = require('express');
 const router = express.Router();
+const requireAdminKey = require('../middleware/requireAdminKey');
 const { getSupabaseAdmin } = require('../supabase');
 
 // Helper function to query UberFix maintenance requests
@@ -64,12 +65,12 @@ async function performMaintenanceQuery(req, res, searchParams) {
 }
 
 // ── [1] Query UberFix Maintenance (supports POST for body params) ──
-router.post('/maintenance', async (req, res) => {
+router.post('/maintenance', requireAdminKey, async (req, res) => {
   await performMaintenanceQuery(req, res, req.body || {});
 });
 
 // ── [2] Query UberFix Maintenance (supports GET for query parameters) ──
-router.get('/maintenance', async (req, res) => {
+router.get('/maintenance', requireAdminKey, async (req, res) => {
   await performMaintenanceQuery(req, res, req.query || {});
 });
 

@@ -29,8 +29,7 @@ router.use(requireAdminKey);
 // ── Helpers ────────────────────────────────────────────────────
 function maskValue(value) {
   if (!value) return '❌ missing';
-  if (value.length <= 8) return '••••••••';
-  return `${value.slice(0, 4)}...${value.slice(-4)}`;
+  return '••••••••';
 }
 
 function bytesToMB(bytes) {

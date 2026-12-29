@@ -3,15 +3,7 @@
 // callers must supply ADMIN_API_KEY via the x-admin-key header or a Bearer token.
 'use strict';
 
-const crypto = require('node:crypto');
-
-function safeEqual(a, b) {
-  if (typeof a !== 'string' || typeof b !== 'string') return false;
-  const bufA = Buffer.from(a, 'utf8');
-  const bufB = Buffer.from(b, 'utf8');
-  if (bufA.length !== bufB.length) return false;
-  return crypto.timingSafeEqual(bufA, bufB);
-}
+const { safeEqual, bearer } = require('../lib/request-security');
 
 function requireAdminKey(req, res, next) {
   const adminKey = process.env.ADMIN_API_KEY;
@@ -20,8 +12,8 @@ function requireAdminKey(req, res, next) {
   }
   const provided =
     req.headers['x-admin-key'] ||
-    (req.headers['authorization'] || '').replace(/^Bearer\s+/i, '');
-  if (!provided || !safeEqual(String(provided), String(adminKey))) {
+    bearer(req.headers.authorization);
+  if (!provided || !safeEqual(provided, adminKey)) {
     return res.status(401).json({ error: 'Unauthorized' });
   }
   next();

@@ -1,6 +1,19 @@
 const express = require('express');
 const router = express.Router();
 const logger = require('../logger');
+const { safeEqual, bearer, allowedWebhookUrl } = require('../lib/request-security');
+const isAllowed = url => allowedWebhookUrl(url, process.env.WEBHOOK_TOOL_ALLOWED_HOSTS);
+async function boundedText(response) {
+  if (!response.body) return '';
+  const chunks = [];
+  let bytes = 0;
+  for await (const chunk of response.body) {
+    bytes += chunk.byteLength;
+    if (bytes > 1024 * 1024) throw new Error('Response exceeds 1 MiB');
+    chunks.push(Buffer.from(chunk));
+  }
+  return Buffer.concat(chunks).toString('utf8');
+}
 
 // ==============================================
 // Supabase - اختياري، لن يفشل التطبيق إذا لم يكن موجوداً
@@ -85,12 +98,12 @@ const authenticate = (req, res, next) => {
       error: 'Unauthorized: Missing or invalid token'
     });
   }
-  const token = authHeader.split(' ')[1];
+  const token = bearer(authHeader);
   const validToken = process.env.WEBHOOK_TOOL_API_KEY;
   if (!validToken) {
     return res.status(503).json({ success: false, error: 'Webhook tool API key is not configured' });
   }
-  if (token !== validToken) {
+  if (!safeEqual(token, validToken)) {
     return res.status(403).json({
       success: false,
       error: 'Forbidden: Invalid API Key'
@@ -139,10 +152,13 @@ router.post('/send', authenticate, async (req, res) => {
     return res.status(400).json({ success: false, error: 'Target URL is required' });
   }
 
+  if (!isAllowed(url)) return res.status(403).json({ success: false, error: "Target host is not allowed" });
   const startTime = Date.now();
 
   try {
     const response = await fetch(url, {
+      redirect: "error",
+      signal: AbortSignal.timeout(15000),
       method: method.toUpperCase(),
       headers: {
         'Content-Type': 'application/json',
@@ -152,7 +168,7 @@ router.post('/send', authenticate, async (req, res) => {
       body: method.toUpperCase() !== 'GET' ? JSON.stringify(body) : undefined,
     });
 
-    const responseBody = await response.text();
+    const responseBody = await boundedText(response);
     const duration = Date.now() - startTime;
 
     await storeEvent({
@@ -228,13 +244,16 @@ router.post('/retry', authenticate, async (req, res) => {
       });
     }
 
+    if (!isAllowed(event.target_url)) return res.status(403).json({ success: false, error: "Target host is not allowed" });
     const response = await fetch(event.target_url, {
+      redirect: "error",
+      signal: AbortSignal.timeout(15000),
       method: event.method,
       headers: { 'Content-Type': 'application/json' },
       body: event.method !== 'GET' ? JSON.stringify(event.request_body) : undefined,
     });
 
-    const responseBody = await response.text();
+    const responseBody = await boundedText(response);
 
     if (!supabaseAvailable) {
       event.retry_count = retryCount;

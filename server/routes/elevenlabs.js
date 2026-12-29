@@ -1,4 +1,5 @@
 const express = require('express');
+const { safeEqual, bearer } = require('../lib/request-security');
 const { ElevenLabsClient } = require('@elevenlabs/elevenlabs-js');
 const { loadAppSecrets, getSupabaseStatus, storeWebhookEvent } = require('../supabase');
 
@@ -23,10 +24,10 @@ function requireKey(expectedKeyGetter, label) {
     const provided =
       req.headers['x-api-key'] ||
       req.headers['x-admin-key'] ||
-      req.headers.authorization?.replace(/^Bearer\s+/i, '') ||
+      bearer(req.headers.authorization) ||
       '';
 
-    if (!provided || provided !== configuredKey) {
+    if (!provided || !safeEqual(provided, configuredKey)) {
       return res.status(401).json({ error: 'Unauthorized', requestId: req.requestId });
     }
 
@@ -38,7 +39,6 @@ const requireAdminAccess = requireKey(getAdminAccessKey, 'ElevenLabs admin');
 const requireChatbotAccess = requireKey(getChatbotAccessKey, 'ElevenLabs chatbot');
 
 const MAX_EVENTS = 200;
-let warnedAboutMissingSecret = false;
 
 function normalizeString(value) {
   return typeof value === 'string' ? value.trim() : '';
@@ -201,7 +201,7 @@ async function persistWebhookToSupabase(payload, rawBody, signature, requestId) 
 async function parseWebhookPayload(req, config) {
   const rawBody = Buffer.isBuffer(req.rawBody)
     ? req.rawBody.toString('utf8')
-    : JSON.stringify(req.body || {});
+    : '';
 
   if (!rawBody) {
     const error = new Error('Missing webhook body');
@@ -210,21 +210,16 @@ async function parseWebhookPayload(req, config) {
   }
 
   if (!config.webhookSecret) {
-    if (!warnedAboutMissingSecret) {
-      console.warn(
-        '[ELEVENLABS][WARN] ELEVENLABS_WEBHOOK_SECRET missing, webhook signature validation is disabled.'
-      );
-      warnedAboutMissingSecret = true;
-    }
-
-    return {
-      verified: false,
-      rawBody,
-      payload: JSON.parse(rawBody),
-    };
+    const error = new Error('ELEVENLABS_WEBHOOK_SECRET is not configured');
+    error.statusCode = 503;
+    throw error;
   }
-
   const signatureHeader = req.get('ElevenLabs-Signature');
+  if (!signatureHeader) {
+    const error = new Error('Missing ElevenLabs webhook signature');
+    error.statusCode = 401;
+    throw error;
+  }
   const client = createClient(config.apiKey);
   const payload = await client.webhooks.constructEvent(
     rawBody,

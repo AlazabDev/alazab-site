@@ -3,6 +3,8 @@ const crypto = require('crypto');
 const router = express.Router();
 const pool = require('../db');
 const axios = require('axios');
+const requireAdminKey = require('../middleware/requireAdminKey');
+const { safeEqual, verifySha256 } = require('../lib/request-security');
 
 const MCP_URL = process.env.MCP_URL || 'http://localhost:4005/mcp';
 
@@ -85,8 +87,8 @@ async function retryFailedMCPCalls() {
 // Run retry every hour
 setInterval(retryFailedMCPCalls, 3600000);
 
-const VERIFY_TOKEN = process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN || '';
-const APP_SECRET = process.env.FACEBOOK_APP_SECRET || '';
+const VERIFY_TOKEN = process.env.WHATSAPP_VERIFY_TOKEN || process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN || '';
+const APP_SECRET = process.env.META_APP_SECRET || process.env.FACEBOOK_APP_SECRET || '';
 
 // ──── Enhanced rate limiter with Redis-like interface (memory fallback) ────
 class RateLimiter {
@@ -185,33 +187,6 @@ function storeEvent(event) {
 }
 
 // ──── Enhanced signature verification ────
-function verifySignature(rawBody, signature) {
-  if (!APP_SECRET) {
-    console.warn('⚠️ APP_SECRET not set, skipping signature verification');
-    return true; // Skip verification if no secret is set (development mode)
-  }
-
-  if (!signature) {
-    console.error('❌ Missing signature header');
-    return false;
-  }
-
-  try {
-    const expected = signature.replace('sha256=', '');
-    const hash = crypto.createHmac('sha256', APP_SECRET).update(rawBody).digest('hex');
-    const isValid = crypto.timingSafeEqual(Buffer.from(hash), Buffer.from(expected));
-
-    if (!isValid) {
-      console.error('❌ Signature mismatch');
-    }
-
-    return isValid;
-  } catch (err) {
-    console.error('Signature verification error:', err.message);
-    return false;
-  }
-}
-
 // ──── Enhanced content extraction with validation ────
 /* eslint-disable no-useless-assignment -- defaults document and preserve empty-message fallbacks */
 function extractContent(message) {
@@ -368,7 +343,7 @@ router.get('/whatsapp', (req, res) => {
   const token = req.query['hub.verify_token'];
   const challenge = req.query['hub.challenge'];
 
-  if (mode === 'subscribe' && token === VERIFY_TOKEN) {
+  if (mode === 'subscribe' && safeEqual(token, VERIFY_TOKEN) && typeof challenge === 'string' && challenge.length > 0) {
     console.log('✅ WhatsApp webhook verified successfully');
     return res.status(200).send(challenge);
   }
@@ -380,16 +355,17 @@ router.get('/whatsapp', (req, res) => {
 
 // ──── POST /api/webhook/whatsapp — Incoming events (enhanced) ────
 router.post('/whatsapp', async (req, res) => {
-  const rawBody = typeof req.body === 'string' ? req.body : req.body.toString('utf8');
+  const rawBody = req.rawBody;
+  if (!APP_SECRET) return res.status(503).send('Webhook secret not configured');
+  if (!Buffer.isBuffer(rawBody) || !rawBody.length) return res.status(400).send('Missing raw body');
   const startTime = Date.now();
 
   // Verify signature
-  if (!verifySignature(rawBody, req.headers['x-hub-signature-256'])) {
+  if (!verifySha256(rawBody, req.headers['x-hub-signature-256'], APP_SECRET)) {
     console.error('❌ Invalid webhook signature - rejecting request');
     storeEvent({
       type: 'error',
       error: 'Invalid signature',
-      headers: req.headers,
       timestamp: new Date().toISOString(),
     });
     return res.status(401).send('Invalid signature');
@@ -397,7 +373,8 @@ router.post('/whatsapp', async (req, res) => {
 
   let body;
   try {
-    body = JSON.parse(rawBody);
+    body = JSON.parse(rawBody.toString('utf8'));
+    if (!body || typeof body !== 'object' || Array.isArray(body)) return res.status(400).send('Invalid webhook payload');
   } catch (parseError) {
     console.error('❌ Failed to parse webhook body:', parseError.message);
     return res.status(400).send('Bad Request - Invalid JSON');
@@ -561,7 +538,7 @@ router.post('/whatsapp', async (req, res) => {
 });
 
 // ──── GET /api/webhook/events — Enhanced monitoring endpoint ────
-router.get('/events', (req, res) => {
+router.get('/events', requireAdminKey, (req, res) => {
   const { type, limit = 100, since, leadStatus } = req.query;
   let events = [...webhookEvents];
 
@@ -584,7 +561,7 @@ router.get('/events', (req, res) => {
 });
 
 // ──── GET /api/webhook/config — Webhook config ────
-router.get('/config', (req, res) => {
+router.get('/config', requireAdminKey, (req, res) => {
   res.json({
     whatsapp: {
       verifyToken: VERIFY_TOKEN ? '***configured***' : 'NOT SET',
@@ -603,7 +580,7 @@ router.get('/config', (req, res) => {
 });
 
 // ──── POST /api/webhook/test — Test webhook ────
-router.post('/test', express.json(), (req, res) => {
+router.post('/test', requireAdminKey, express.json(), (req, res) => {
   const testEvent = {
     type: 'test',
     payload: req.body,
@@ -615,7 +592,7 @@ router.post('/test', express.json(), (req, res) => {
 });
 
 // ──── DELETE /api/webhook/events — Clear events ────
-router.delete('/events', (req, res) => {
+router.delete('/events', requireAdminKey, (req, res) => {
   const clearedCount = webhookEvents.length;
   webhookEvents.length = 0;
   console.log(`Cleared ${clearedCount} events`);
@@ -623,7 +600,7 @@ router.delete('/events', (req, res) => {
 });
 
 // ──── POST /api/webhook/retry-mcp — Manually retry failed MCP calls ────
-router.post('/retry-mcp', async (req, res) => {
+router.post('/retry-mcp', requireAdminKey, async (req, res) => {
   await retryFailedMCPCalls();
   res.json({ success: true, message: 'Retry process initiated' });
 });

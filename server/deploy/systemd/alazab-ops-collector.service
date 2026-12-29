@@ -1,0 +1,19 @@
+[Unit]
+Description=ALAZAB Operations Collector
+After=network.target
+[Service]
+Type=simple
+User=alazab-ops
+Group=alazab-ops
+ExecStart=/usr/bin/node /opt/alazab-ops/server/ops/collector.js
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+StateDirectory=alazab-ops
+StateDirectoryMode=0700
+UMask=0077
+Restart=on-failure
+RestartSec=5
+[Install]
+WantedBy=multi-user.target

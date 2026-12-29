@@ -1,5 +1,6 @@
 const express = require('express');
 const router = express.Router();
+const requireAdminKey = require('../middleware/requireAdminKey');
 const logger = require('../logger');
 
 /**
@@ -9,7 +10,7 @@ const logger = require('../logger');
  */
 
 // POST: استقبال webhook
-router.post('/', async (req, res) => {
+router.post('/', requireAdminKey, async (req, res) => {
     const startTime = Date.now();
     const webhookData = req.body;
     const source = req.headers['user-agent'] || 'unknown';
@@ -63,7 +64,7 @@ router.get('/', (req, res) => {
     const challenge = req.query['hub.challenge'];
     
     // للتحقق من WhatsApp Business API أو Meta webhooks
-    if (mode === 'subscribe' && token === process.env.WEBHOOK_VERIFY_TOKEN) {
+    if (mode === 'subscribe' && Boolean(process.env.WEBHOOK_VERIFY_TOKEN) && token === process.env.WEBHOOK_VERIFY_TOKEN && typeof challenge === 'string' && challenge.length > 0) {
         logger.info('Webhook verified with challenge');
         return res.status(200).send(challenge);
     }

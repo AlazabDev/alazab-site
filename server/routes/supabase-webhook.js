@@ -1,6 +1,7 @@
 // routes/supabase-webhook.js
 const express = require('express');
 const router = express.Router();
+const requireAdminKey = require('../middleware/requireAdminKey');
 
 // تخزين مؤقت للآخر استلام (اختياري)
 let lastReceived = null;
@@ -15,7 +16,7 @@ let dailyStats = {
  * POST /api/supabase/daily
  * يستقبل الإشعار اليومي من Supabase
  */
-router.post('/daily', async (req, res) => {
+router.post('/daily', requireAdminKey, async (req, res) => {
   const { updates_count, updates, has_changes } = req.body;
   
   // سجل الاستلام (دائماً)
@@ -58,7 +59,7 @@ router.post('/daily', async (req, res) => {
  * GET /api/supabase/stats
  * استعراض إحصائيات الـ webhook (للاختبار والمراقبة)
  */
-router.get('/stats', (req, res) => {
+router.get('/stats', requireAdminKey, (req, res) => {
   res.json({
     status: 'active',
     last_received: lastReceived,
@@ -85,7 +86,7 @@ router.get('/health', (req, res) => {
  * POST /api/supabase/test
  * للاختبار اليدوي (بدون Supabase)
  */
-router.post('/test', (req, res) => {
+router.post('/test', requireAdminKey, (req, res) => {
   console.log(`\n🧪 [Test Mode] Manual test at ${new Date().toISOString()}`);
   console.log(`   Test payload:`, req.body);
   

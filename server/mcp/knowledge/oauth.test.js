@@ -312,7 +312,6 @@ test('token endpoint rejects bad credentials, bad PKCE, replays and mismatches',
   r = await token(f.base, { type: 'application/json' });
   assert.equal(r.json.error, 'invalid_request');
 
-  f = await fresh();
   r = await token({ grant_type: 'password', username: 'a', password: 'b' });
   assert.equal(r.json.error, 'unsupported_grant_type');
 

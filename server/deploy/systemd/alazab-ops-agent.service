@@ -1,0 +1,15 @@
+[Unit]
+Description=ALAZAB Read-only Operations Agent
+After=network-online.target
+Wants=network-online.target
+[Service]
+Type=oneshot
+User=alazab-ops
+Group=alazab-ops
+ExecStart=/usr/bin/node /opt/alazab-ops/server/ops/agent.js
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+UMask=0077
+TimeoutStartSec=25

@@ -180,7 +180,7 @@ router.get('/test', requireAdminKey, async (req, res) => {
 // ============================================
 // 2. إنشاء Payment Intent (للدفع)
 // ============================================
-router.post('/create-payment-intent', async (req, res) => {
+router.post('/create-payment-intent', requireAdminKey, async (req, res) => {
     try {
         const {
             amount,
@@ -346,7 +346,7 @@ router.post('/cancel-payment/:id', requireAdminKey, async (req, res) => {
 // ============================================
 // 5. إنشاء Checkout Session (صفحة دفع جاهزة)
 // ============================================
-router.post('/create-checkout-session', async (req, res) => {
+router.post('/create-checkout-session', requireAdminKey, async (req, res) => {
     try {
         const {
             items = [],
@@ -782,7 +782,7 @@ router.get('/stats', requireAdminKey, async (req, res) => {
 // ============================================
 // 11. إنشاء اشتراك (Subscription)
 // ============================================
-router.post('/create-subscription-session', async (req, res) => {
+router.post('/create-subscription-session', requireAdminKey, async (req, res) => {
     try {
         const {
             priceId,

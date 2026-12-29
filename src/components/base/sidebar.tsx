@@ -246,7 +246,7 @@ export function PeekPane({ children }: { children: ReactNode }) {
       }, DURATION)
     }
     return () => clearTimeout(animationTimerRef.current)
-  }, [state.isAnimating])
+  }, [state.isAnimating, actions])
 
   const topOffset = HEADER_H + 8
   let tx: number, ty: number, opacity: number

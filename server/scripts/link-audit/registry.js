@@ -13,7 +13,7 @@ const services={
 };
 const site='https://alazab.com', api='https://api.alazab.com';
 const join=(a,b)=>((a==='/'?'':a.replace(/\/$/,''))+'/'+b.replace(/^\//,'')).replace(/\/$/,'')||'/';
-const parameterized=p=>/[:*{}\[\]?#]/.test(p);
+const parameterized=p=>/[:*{}[\]?#]/.test(p);
 const SAFE_CORE=new Set(['/health','/ready','/api/health','/api/tiktok/health','/api/telemetry/health','/api/ionic/health','/api/elevenlabs/health','/api/v1/elevenlabs/health','/api/cal/webhook/health','/api/mcp/health','/api/v1/status','/auth/v1/status','/api/admin/status','/api/admin/routes']);
 const SAFE_SERVICE={mcp:new Set(['/health']),daftra:new Set(['/health','/healthz']),events:new Set(['/health','/ready']),openai:new Set(['/health','/.well-known/oauth-protected-resource']),knowledge:new Set(['/health']),ops:new Set(['/','/health']),meta:new Set(['/health','/.well-known/oauth-protected-resource','/.well-known/oauth-authorization-server']),mail:new Set(['/health'])};
 function scan(file,prefix='',names='app|router'){

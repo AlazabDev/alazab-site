@@ -25,6 +25,10 @@ async function main() {
     const list = await rpc('tools/list', {});
     assert.equal(list.status, 200);
     assert.ok((await list.json()).result.tools.some(t => t.name === 'daftra_call'));
+    const { expandSearchTerms } = require('./source/arabic-aliases.ts');
+    for (const term of ['فاتورة', 'الفاتورة', 'فَاتُورَة']) {
+      assert.ok(expandSearchTerms(term).includes('invoice'), 'Arabic invoice alias: ' + term);
+    }
     const search = await rpc('tools/call', {name:'daftra_search_operations', arguments:{query:'فاتورة'}});
     assert.equal(search.status, 200);
     const data = await search.json();

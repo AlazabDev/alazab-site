@@ -35,6 +35,7 @@ export function Reveal({
   pace = "normal",
 }: RevealProps) {
   const ref = useRef<HTMLElement | null>(null);
+  const attachRef = useCallback((node: HTMLElement | null) => { ref.current = node; }, []);
   const observerRef = useRef<IntersectionObserver | null>(null);
   const [fired, setFired] = useState(false);
   const [reducedMotion, setReducedMotion] = useState(false);
@@ -70,7 +71,7 @@ export function Reveal({
   }, [observe]);
 
   if (reducedMotion) {
-    return createElement(as, { className, ref }, children);
+    return createElement(as, { className, ref: attachRef }, children);
   }
 
   const hidden = !fired;
@@ -86,5 +87,5 @@ export function Reveal({
     willChange: "opacity, transform",
   };
 
-  return createElement(as, { className, ref, style }, children);
+  return createElement(as, { className, ref: attachRef, style }, children);
 }

@@ -1,12 +1,41 @@
 'use strict';
-async function main(){
- const port=Number(process.env.MCP_DAFTRA_PORT||4007);
- const key=process.env.MCP_DAFTRA_API_KEY||process.env.MCP_ACCESS_KEY;
- if(!key)throw Error('MCP key missing');
- const r=await fetch(`http://127.0.0.1:${port}/mcp`,{method:'POST',headers:{'content-type':'application/json','x-mcp-key':key},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/list'}),signal:AbortSignal.timeout(5000)});
- const data=await r.json();
- if(r.status!==200||!data.result?.tools?.some(t=>t.name==='daftra_call'))throw Error('Daftra MCP smoke failed');
- console.log('PASS MCP tools/list, no provider requests');
+const assert = require('node:assert/strict');
+const { randomBytes } = require('node:crypto');
+const { createServer } = require('./bootstrap');
+
+async function main() {
+  // Isolated loopback smoke test: never use production credentials or call Daftra.
+  const previous = process.env.MCP_DAFTRA_API_KEY;
+  const key = randomBytes(32).toString('hex');
+  process.env.MCP_DAFTRA_API_KEY = key;
+  let server;
+  try {
+    server = createServer();
+    await new Promise((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(0, '127.0.0.1', resolve);
+    });
+    const url = 'http://127.0.0.1:' + server.address().port + '/mcp';
+    const rpc = (method, params, auth = key) => fetch(url, {
+      method: 'POST', headers: {'content-type': 'application/json', 'x-mcp-key': auth},
+      body: JSON.stringify({jsonrpc:'2.0', id:1, method, params}),
+      signal: AbortSignal.timeout(5000)
+    });
+    assert.equal((await rpc('tools/list', {}, 'invalid')).status, 401);
+    const list = await rpc('tools/list', {});
+    assert.equal(list.status, 200);
+    assert.ok((await list.json()).result.tools.some(t => t.name === 'daftra_call'));
+    const search = await rpc('tools/call', {name:'daftra_search_operations', arguments:{query:'فاتورة'}});
+    assert.equal(search.status, 200);
+    const data = await search.json();
+    assert.ok(!data.error && !data.result.isError);
+    assert.ok(JSON.parse(data.result.content[0].text).length > 0);
+    console.log('PASS MCP authentication, tools/list and Arabic intent; no provider requests');
+  } finally {
+    if (server?.listening) await new Promise(resolve => server.close(resolve));
+    if (previous === undefined) delete process.env.MCP_DAFTRA_API_KEY;
+    else process.env.MCP_DAFTRA_API_KEY = previous;
+  }
 }
-if(require.main===module)main().catch(e=>{console.error(e.message);process.exitCode=1;});
-module.exports={main};
+if (require.main === module) main().catch(e => { console.error(e.message); process.exitCode = 1; });
+module.exports = {main};

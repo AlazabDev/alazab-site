@@ -119,7 +119,8 @@ export function expandSearchTerms(query: string): string[] {
     expanded.add(word);
     // فحص ما إذا كانت الكلمة تطابق مصطلحاً عربياً
     for (const [arKey, enTerms] of Object.entries(ARABIC_DAFTRA_SYNONYMS)) {
-      if (word.includes(arKey) || arKey.includes(word)) {
+      const normalizedKey = normalizeArabic(arKey);
+      if (word === normalizedKey) {
         for (const term of enTerms) expanded.add(term.toLowerCase());
       }
     }

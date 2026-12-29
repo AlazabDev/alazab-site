@@ -1,5 +1,4 @@
 import {
-  createElement,
   useCallback,
   useEffect,
   useRef,
@@ -28,7 +27,7 @@ interface RevealProps {
 
 export function Reveal({
   children,
-  as = "div",
+  as: Component = "div",
   className,
   order = 0,
   variant = "fade",
@@ -71,7 +70,7 @@ export function Reveal({
   }, [observe]);
 
   if (reducedMotion) {
-    return createElement(as, { className, ref: attachRef }, children);
+    return <Component className={className} ref={attachRef}>{children}</Component>;
   }
 
   const hidden = !fired;
@@ -87,5 +86,5 @@ export function Reveal({
     willChange: "opacity, transform",
   };
 
-  return createElement(as, { className, ref: attachRef, style }, children);
+  return <Component className={className} ref={attachRef} style={style}>{children}</Component>;
 }

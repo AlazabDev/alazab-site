@@ -44,6 +44,7 @@ const internalSections: SitemapSection[] = [
     accent: "from-amber-500/10 to-amber-600/5",
     links: [
       { to: "/services", label: "جميع الخدمات" },
+      { to: "/real-estate", label: "العزب للعقارات" },
       { to: "/services/luxury-finishing", label: "التشطيبات الفاخرة" },
       { to: "/services/uberfix", label: "UberFix - الصيانة والتجديد" },
       { to: "/services/brand-identity", label: "الهوية البصرية" },

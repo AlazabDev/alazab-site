@@ -19,6 +19,7 @@ import Index from './pages/Index';
 import AuthPage from './pages/AuthPage';
 import NotFound from './pages/NotFound';
 
+const RealEstatePage = lazy(() => import('./pages/site').then(m => ({ default: m.SitePage })));
 const MaintenanceRequest = lazy(() => import('./pages/MaintenanceRequest'));
 const MaintenanceTracking = lazy(() => import('./pages/MaintenanceTracking'));
 const MaintenanceList = lazy(() => import('./pages/MaintenanceList'));
@@ -131,6 +132,8 @@ function App() {
                         <Route path="/maintenance-request" element={<MaintenanceRequest />} />
                         <Route path="/maintenance-tracking" element={<MaintenanceTracking />} />
                         <Route path="/services" element={<ServicesPage />} />
+                        <Route path="/real-estate" element={<RealEstatePage />} />
+                        <Route path="/real-estate/:page" element={<RealEstatePage />} />
                         <Route path="/cost-calculator" element={<CostCalculator />} />
                         <Route path="/fm" element={<FormsManagerPage />} />
                         <Route path="/projects" element={<ProjectsPage />} />
